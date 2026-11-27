@@ -1906,7 +1906,8 @@ async function loadCatalogTable(query = '') {
 
     try {
 
-        const url = `/api/catalog/products?query=${encodeURIComponent(query)}&limit=300`;
+        const fetchLimit = query ? 200 : 100;
+        const url = `/api/catalog/products?query=${encodeURIComponent(query)}&limit=${fetchLimit}`;
 
         const res = await fetch(url);
 

@@ -114,11 +114,24 @@ class AppRequestHandler(BaseHTTPRequestHandler):
 
     def send_json(self, data, status=200):
         body = json.dumps(data, ensure_ascii=False).encode('utf-8')
-        self.send_response(status)
-        self.send_header('Content-Type', 'application/json; charset=utf-8')
-        self.send_header('Content-Length', str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
+        accept_encoding = self.headers.get('Accept-Encoding', '')
+        if 'gzip' in accept_encoding and len(body) > 300:
+            import gzip
+            body = gzip.compress(body)
+            self.send_response(status)
+            self.send_header('Content-Type', 'application/json; charset=utf-8')
+            self.send_header('Content-Encoding', 'gzip')
+            self.send_header('Content-Length', str(len(body)))
+            self.send_header('Cache-Control', 'no-cache')
+            self.end_headers()
+            self.wfile.write(body)
+        else:
+            self.send_response(status)
+            self.send_header('Content-Type', 'application/json; charset=utf-8')
+            self.send_header('Content-Length', str(len(body)))
+            self.send_header('Cache-Control', 'no-cache')
+            self.end_headers()
+            self.wfile.write(body)
 
     def do_GET(self):
         parsed = urlparse(self.path)
@@ -379,9 +392,21 @@ class AppRequestHandler(BaseHTTPRequestHandler):
             with open(file_path, 'rb') as f:
                 content = f.read()
 
+            accept_encoding = self.headers.get('Accept-Encoding', '')
+            use_gzip = 'gzip' in accept_encoding and len(content) > 400
+            if use_gzip:
+                import gzip
+                content = gzip.compress(content)
+
             self.send_response(200)
             self.send_header('Content-Type', mime_type)
+            if use_gzip:
+                self.send_header('Content-Encoding', 'gzip')
             self.send_header('Content-Length', str(len(content)))
+            if rel_path.endswith('.js') or rel_path.endswith('.css') or rel_path.endswith('.png') or rel_path.endswith('.ico'):
+                self.send_header('Cache-Control', 'public, max-age=86400')
+            else:
+                self.send_header('Cache-Control', 'no-cache')
             self.end_headers()
             self.wfile.write(content)
         else:
