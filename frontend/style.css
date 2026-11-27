@@ -1,0 +1,203 @@
+/* تنسيقات إضافية وتأثيرات الواجهة */
+body {
+    font-family: 'Cairo', sans-serif;
+    -webkit-font-smoothing: antialiased;
+}
+
+/* إخفاء أسهم الأرقام العريضة لتوفير مساحة كاملة داخل الخانات */
+input[type=number]::-webkit-inner-spin-button, 
+input[type=number]::-webkit-outer-spin-button { 
+    -webkit-appearance: none; 
+    margin: 0; 
+}
+input[type=number] {
+    -moz-appearance: textfield;
+}
+
+/* تنسيق خلايا الإدخال داخل جدول الفاتورة */
+.table-input {
+    width: 100%;
+    padding: 0.22rem 0.35rem;
+    font-size: 0.75rem;
+    line-height: 1.25;
+    font-weight: 700;
+    color: #0F172A;
+    border: 1.5px solid #94A3B8;
+    border-radius: 0.35rem;
+    background-color: #FFFFFF;
+    transition: all 0.12s ease-in-out;
+}
+
+/* إخفاء أسهم الإدخال الرقمية لتوفير المساحة ومنع تمدد الأعمدة */
+input[type=number].table-input::-webkit-inner-spin-button, 
+input[type=number].table-input::-webkit-outer-spin-button { 
+    -webkit-appearance: none; 
+    margin: 0; 
+}
+input[type=number].table-input {
+    -moz-appearance: textfield;
+}
+
+.table-input:hover {
+    border-color: #475569;
+}
+
+.table-input:focus {
+    outline: none;
+    border-color: #2563EB;
+    background-color: #FFFFFF;
+    box-shadow: 0 0 0 1.5px rgba(37, 99, 235, 0.25);
+}
+
+/* تمييز نوعي واضح ومضغوط للخانات */
+.matched-code-input {
+    background-color: #EFF6FF !important;
+    border-color: #93C5FD !important;
+    color: #1D4ED8 !important;
+    font-family: Consolas, 'Courier New', monospace !important;
+    font-size: 0.72rem !important;
+    font-weight: 800 !important;
+    letter-spacing: -0.65px !important;
+    padding: 0.18rem 0.12rem !important;
+    font-variant-numeric: tabular-nums lining-nums;
+    width: 100% !important;
+    min-width: 0 !important;
+    text-align: center !important;
+}
+
+.matched-name-input {
+    background-color: #FFFFFF !important;
+    border-color: #94A3B8 !important;
+    color: #0F172A !important;
+    font-size: 0.75rem !important;
+    font-weight: 700 !important;
+}
+
+.selling-price-input {
+    background-color: #F0FDF4 !important;
+    border-color: #86EFAC !important;
+    color: #15803D !important;
+    font-family: Consolas, monospace;
+    font-size: 0.75rem !important;
+    font-weight: 800 !important;
+}
+
+.cost-price-input {
+    background-color: #FFFBEB !important;
+    border-color: #FDE68A !important;
+    color: #B45309 !important;
+    font-family: Consolas, monospace;
+    font-size: 0.75rem !important;
+    font-weight: 800 !important;
+}
+
+.quantity-input {
+    background-color: #F8FAFC !important;
+    border-color: #CBD5E1 !important;
+    color: #0F172A !important;
+    font-size: 0.75rem !important;
+    font-weight: 800 !important;
+}
+
+.bonus-input {
+    background-color: #F5F3FF !important;
+    border-color: #DDD6FE !important;
+    color: #6D28D9 !important;
+    font-size: 0.75rem !important;
+    font-weight: 800 !important;
+}
+
+.disc1-input, .disc2-input {
+    background-color: #FFF1F2 !important;
+    border-color: #FECDD3 !important;
+    color: #BE123C !important;
+    font-family: Consolas, 'Cairo', monospace !important;
+    font-size: 0.70rem !important;
+    font-weight: 800 !important;
+    padding: 0.2rem 0.1rem !important;
+    letter-spacing: -0.4px !important;
+    text-align: center !important;
+}
+
+.batch-input, .expiry-input {
+    background-color: #F8FAFC !important;
+    border-color: #94A3B8 !important;
+    font-family: Consolas, monospace;
+    font-size: 0.75rem !important;
+    font-weight: 700 !important;
+    color: #1E293B !important;
+}
+
+/* حدود وفواصل واضحة للأعمدة في الجدول */
+#items-table-body td {
+    border-left: 1px solid #E2E8F0;
+    border-right: 1px solid #E2E8F0;
+}
+
+#items-table-body tr {
+    border-bottom: 1.5px solid #CBD5E1;
+}
+
+#items-table-body tr:hover {
+    background-color: #F1F5F9;
+}
+
+/* شارات التطابق */
+.badge-match-high {
+    background-color: #ECFDF5;
+    color: #047857;
+    border: 1px solid #6EE7B7;
+    font-weight: 700;
+}
+
+.badge-match-medium {
+    background-color: #FFFBEB;
+    color: #B45309;
+    border: 1px solid #FCD34D;
+    font-weight: 700;
+}
+
+.badge-match-low {
+    background-color: #FEF2F2;
+    color: #B91C1C;
+    border: 1px solid #FCA5A5;
+    font-weight: 700;
+}
+
+/* شريط التمرير المخصص */
+::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+}
+
+::-webkit-scrollbar-track {
+    background: #F1F5F9;
+}
+
+::-webkit-scrollbar-thumb {
+    background: #94A3B8;
+    border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+    background: #64748B;
+}
+
+/* شريط قوائم مطابقة خانات الأعمدة في رأس الجدول */
+.th-col-map-select {
+    width: 100%;
+    padding: 0.18rem 0.25rem;
+    font-size: 0.68rem;
+    font-weight: 700;
+    line-height: 1.2;
+    border-radius: 0.25rem;
+    cursor: pointer;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    overflow: hidden;
+}
+.th-col-map-select:focus {
+    outline: none;
+    box-shadow: 0 0 0 1.5px rgba(99, 102, 241, 0.4);
+}
+

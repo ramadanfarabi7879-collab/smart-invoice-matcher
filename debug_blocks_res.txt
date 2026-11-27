@@ -1,0 +1,10 @@
+#1: raw_name=السحاري السحل الاصافي الممره VAT Reg. NO. : | code=None | barcode=1020464972 | qty=1 | price=0.0 | batch= | exp=
+#2: raw_name=1000978 10020656000013 2501020 31-12-2027 | code=None | barcode=0000001000978 | qty=31 | price=1000978.0 | batch= | exp=
+#3: raw_name=1000978 10020705000036 2501020 31-12-2027 | code=None | barcode=0000001000978 | qty=31 | price=1000978.0 | batch= | exp=
+#4: raw_name=1001007 10020704000100 5TU13S 22-09-zczs | code=None | barcode=0000001001007 | qty=22 | price=1001007.0 | batch= | exp=
+#5: raw_name=1013790 10020720000043 DD9030 | code=None | barcode=0000001013790 | qty=1 | price=1013790.0 | batch= | exp=
+#6: raw_name=CF9003 ZZ-Cé-ZCZS | code=None | barcode=10020704000072 | qty=1265 | price=0.0 | batch= | exp=
+#7: raw_name=1030503 10020724000063 AB15361A C،S. | code=None | barcode=0193991030503 | qty=1 | price=1030503.0 | batch= | exp=
+#8: raw_name=1027994 10020703000054 13307 | code=None | barcode=0000001027994 | qty=1 | price=1027994.0 | batch= | exp=
+#9: raw_name=1001590 10020639000134 13077 | code=None | barcode=0000001001590 | qty=1 | price=1001590.0 | batch= | exp=
+#10: raw_name=1001592 10020639000135 | code=None | barcode=0000001001592 | qty=1 | price=1001592.0 | batch= | exp=

@@ -1,0 +1,983 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>نظام مطابقة الفواتير الذكي وإدارة كروت الأصناف</title>
+    <!-- Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="style.css?v=20261109_v10">
+    <!-- Google Fonts: Cairo -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+</head>
+<body class="bg-slate-50 text-slate-800 min-h-screen flex flex-col font-['Cairo']">
+
+    <!-- شريط الرأس Navigation Bar -->
+    <header class="bg-indigo-900 text-white shadow-lg sticky top-0 z-40">
+        <div class="max-w-7xl mx-auto px-4 py-3.5 flex flex-wrap justify-between items-center gap-4">
+            <div class="flex items-center space-x-3 space-x-reverse">
+                <div class="w-10 h-10 rounded-xl bg-gradient-to-tr from-emerald-400 to-indigo-500 flex items-center justify-center text-white font-bold text-xl shadow">
+                    ⚡
+                </div>
+                <div>
+                    <h1 class="text-xl font-bold tracking-tight">نظام مطابقة الفواتير الذكي</h1>
+                    <p class="text-xs text-indigo-200">فصل ومطابقة الأسماء، الأكواد، الباتش، والصلاحية مع إدارة كروت الأصناف</p>
+                </div>
+            </div>
+
+            <!-- أزرار التبديل بين التبويبات -->
+            <div class="flex items-center bg-indigo-950/70 p-1 rounded-xl border border-indigo-700/50 text-xs font-bold">
+                <button id="nav-btn-invoices" class="px-4 py-2 rounded-lg bg-indigo-600 text-white shadow transition flex items-center gap-2">
+                    <span>📑</span>
+                    <span>معالجة الفواتير</span>
+                </button>
+                <button id="nav-btn-catalog" class="px-4 py-2 rounded-lg text-indigo-200 hover:text-white transition flex items-center gap-2">
+                    <span>📦</span>
+                    <span>كروت ودليل الأصناف</span>
+                    <span id="nav-catalog-badge" class="bg-emerald-500 text-white text-[10px] px-1.5 py-0.2 rounded-full font-mono">0</span>
+                </button>
+            </div>
+
+            <!-- إحصائيات سريعة في الشريط العلوي -->
+            <div class="hidden sm:flex items-center gap-3 text-xs">
+                <div class="bg-indigo-800/80 px-3 py-1.5 rounded-lg border border-indigo-700/50 flex items-center gap-2">
+                    <span class="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse"></span>
+                    <span>الأصناف: <strong id="header-products-count" class="text-emerald-300 font-bold text-sm">0</strong></span>
+                </div>
+                <div class="bg-indigo-800/80 px-3 py-1.5 rounded-lg border border-indigo-700/50 flex items-center gap-2">
+                    <span>الروابط: <strong id="header-aliases-count" class="text-sky-300 font-bold text-sm">0</strong></span>
+                </div>
+            </div>
+        </div>
+    </header>
+
+    <!-- المحتوى الرئيسي بعرض كامل ومريح -->
+    <main class="w-full max-w-[99%] mx-auto px-2 py-4 flex-1">
+
+        <!-- =================== التبويب 1: معالجة ومطابقة الفواتير =================== -->
+        <div id="view-invoices" class="space-y-6">
+
+            <!-- لوحة الخطوتين الأولى والثانية -->
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+
+                <!-- بطاقة 1: استيراد قاعدة الأصناف الأساسية (Master Catalog) -->
+                <div class="bg-white rounded-2xl p-6 shadow-sm border border-slate-200/80 hover:shadow-md transition">
+                    <div class="flex items-center justify-between mb-3">
+                        <div class="flex items-center gap-2">
+                            <span class="flex items-center justify-center w-7 h-7 rounded-full bg-indigo-100 text-indigo-700 font-bold text-sm">1</span>
+                            <h2 class="text-lg font-bold text-slate-800">قاعدة الأصناف المرجعية (إكسيل)</h2>
+                        </div>
+                        <button id="btn-open-catalog-tab" class="text-xs text-indigo-600 hover:text-indigo-800 hover:underline font-semibold">استعراض الكروت 📋</button>
+                    </div>
+                    <p class="text-xs text-slate-500 mb-4 leading-relaxed">
+                        ارفع ملف إكسيل يحتوي على أصناف برنامجك / صيدليتك (كود الصنف، الباركود، اسم الصنف، وسعر البيع). يتم حفظها محلياً للأبد وتحديثها عند الحاجة.
+                    </p>
+
+                    <!-- منطقة السحب والإفلات لقاعدة الأصناف -->
+                    <div id="dropzone-catalog" class="border-2 border-dashed border-indigo-200 hover:border-indigo-400 bg-indigo-50/40 rounded-xl p-5 text-center cursor-pointer transition">
+                        <input type="file" id="catalog-file-input" accept=".xlsx, .xls, .csv" class="hidden">
+                        <div class="flex flex-col items-center pointer-events-none">
+                            <svg class="w-10 h-10 text-indigo-500 mb-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"/>
+                            </svg>
+                            <p class="text-sm font-semibold text-slate-700">اضغط هنا أو اسحب ملف إكسيل الأصناف</p>
+                            <p class="text-xs text-slate-400 mt-1">.xlsx, .xls, .csv</p>
+                        </div>
+                    </div>
+
+                    <div id="catalog-upload-status" class="mt-3 text-xs font-medium hidden"></div>
+                </div>
+
+                <!-- بطاقة 2: رفع فاتورة المورد (Supplier Invoice) -->
+                <div class="bg-white rounded-2xl p-6 shadow-sm border border-slate-200/80 hover:shadow-md transition">
+                    <div class="flex items-center justify-between mb-3">
+                        <div class="flex items-center gap-2">
+                            <span class="flex items-center justify-center w-7 h-7 rounded-full bg-emerald-100 text-emerald-700 font-bold text-sm">2</span>
+                            <h2 class="text-lg font-bold text-slate-800">فاتورة المورد (Excel أو PDF أو صورة سكان)</h2>
+                        </div>
+                        <span id="badge-invoice-type" class="text-xs bg-slate-100 text-slate-600 px-2 py-0.5 rounded">إكسيل، PDF، أو صورة</span>
+                    </div>
+                    <p class="text-xs text-slate-500 mb-4 leading-relaxed">
+                        ارفع فاتورة المشتريات (Excel، PDF، أو <strong>صورة ممسوحة ضوئياً / سكان</strong>) ليقوم البرنامج بمسحها ضوئياً ومطابقة: <strong>اسم الصنف، كود الصنف، الكمية، البونص، السعر والتكلفة، الباتش، الصلاحية، والخصومات</strong>.
+                    </p>
+
+                    <!-- منطقة السحب والإفلات للفاتورة -->
+                    <div id="dropzone-invoice" class="border-2 border-dashed border-emerald-200 hover:border-emerald-400 bg-emerald-50/40 rounded-xl p-5 text-center cursor-pointer transition">
+                        <input type="file" id="invoice-file-input" accept=".xlsx, .xls, .csv, .pdf, .png, .jpg, .jpeg, .bmp, .webp, .tiff" class="hidden">
+                        <div class="flex flex-col items-center pointer-events-none">
+                            <svg class="w-10 h-10 text-emerald-500 mb-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/>
+                            </svg>
+                            <p class="text-sm font-semibold text-slate-700">اضغط لاختيار فاتورة المشتريات (Excel أو PDF أو صورة سكان)</p>
+                            <p class="text-xs text-slate-400 mt-1">.xlsx, .xls, .pdf, .png, .jpg, .jpeg</p>
+                        </div>
+                    </div>
+
+                    <div id="invoice-upload-status" class="mt-3 text-xs font-medium hidden"></div>
+                </div>
+            </div>
+
+            <!-- قسم المراجعة والنتائج (Review & Export Section) -->
+            <div id="review-section" class="bg-white rounded-2xl shadow-sm border border-slate-200/80 overflow-hidden hidden">
+
+                <!-- شريط رأس قسم المراجعة -->
+                <div class="p-6 border-b border-slate-200 flex flex-wrap items-center justify-between gap-4 bg-slate-50/50">
+                    <div>
+                        <h3 class="text-lg font-bold text-slate-800 flex items-center gap-2">
+                            <span>مراجعة وتأكيد بنود الفاتورة المطابقة</span>
+                            <span id="items-count-badge" class="bg-indigo-100 text-indigo-700 text-xs px-2.5 py-0.5 rounded-full font-bold">0 بنود</span>
+                        </h3>
+                        <p class="text-xs text-slate-500 mt-1">
+                            تمت مطابقة الأسماء والباركود واستخراج الباتش وتاريخ الصلاحية (اكسباير). يمكنك تعديل أي حقل قبل التصدير.
+                        </p>
+                    </div>
+
+                    <!-- أزرار الإجراءات السريعة والتصدير -->
+                    <div class="flex items-center gap-2">
+                        <button id="btn-delete-selected" class="hidden bg-rose-600 hover:bg-rose-700 text-white font-bold px-3 py-2 rounded-xl shadow-xs transition flex items-center gap-1.5 text-xs animate-pulse">
+                            <span>🗑️ مسح الأصناف المحددة (<span id="selected-count">0</span>)</span>
+                        </button>
+                        <button id="btn-open-column-mapping" class="bg-amber-500 hover:bg-amber-600 text-white font-bold px-3.5 py-2 rounded-xl shadow-xs transition flex items-center gap-1.5 text-xs" title="توزيع واختيار تفاصيل وأعمدة الفاتورة يدوياً في جدول مستقل">
+                            <span>📋</span>
+                            <span>توزيع الأعمدة يدوياً</span>
+                        </button>
+                        <button id="btn-toggle-invoice-image" class="bg-indigo-600 hover:bg-indigo-700 text-white font-bold px-3.5 py-2 rounded-xl shadow-xs transition flex items-center gap-1.5 text-xs" title="عرض صورة الفاتورة المرفوعة الأصلية جنباً إلى جنب مع الجدول">
+                            <span>🖼️</span>
+                            <span id="btn-toggle-invoice-image-text">عرض صورة الفاتورة</span>
+                        </button>
+                        <button id="btn-toggle-header-mapping" class="bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 font-bold px-3.5 py-2 rounded-xl shadow-xs transition flex items-center gap-1.5 text-xs" title="إظهار / إخفاء شريط مطابقة خانات الأعمدة في رأس الجدول">
+                            <span>⚙️</span>
+                            <span id="btn-toggle-mapping-text">تغيير مطابقة الأعمدة</span>
+                        </button>
+                        
+                        <!-- زر وقائمة التصدير الذكي (عربي / إنجليزي / شامل) -->
+                        <button id="btn-export-excel" class="bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-4 py-2 rounded-xl shadow hover:shadow-md transition flex items-center gap-2 text-xs">
+                            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/>
+                            </svg>
+                            <span>تحميل الفاتورة إكسيل (Excel)</span>
+                            <span>📥</span>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- بطاقات الإحصاءات السريعة للمطابقة -->
+                <div class="grid grid-cols-2 sm:grid-cols-4 gap-4 p-6 border-b border-slate-100 bg-slate-50/30 text-center">
+                    <div class="bg-white p-3 rounded-xl border border-slate-200/80 shadow-xs">
+                        <p class="text-xs text-slate-400 font-medium">إجمالي الأصناف</p>
+                        <p id="stat-total" class="text-xl font-extrabold text-slate-700 mt-0.5">0</p>
+                    </div>
+                    <div class="bg-white p-3 rounded-xl border border-emerald-200 shadow-xs">
+                        <p class="text-xs text-emerald-600 font-semibold">مطابقة تامة 100%</p>
+                        <p id="stat-high" class="text-xl font-extrabold text-emerald-600 mt-0.5">0</p>
+                    </div>
+                    <div class="bg-white p-3 rounded-xl border border-amber-200 shadow-xs">
+                        <p class="text-xs text-amber-600 font-semibold">مطابقة تقريبية مقترحة</p>
+                        <p id="stat-medium" class="text-xl font-extrabold text-amber-600 mt-0.5">0</p>
+                    </div>
+                    <div class="bg-white p-3 rounded-xl border border-rose-200 shadow-xs">
+                        <p class="text-xs text-rose-600 font-semibold">أصناف تحتاج تحديد</p>
+                        <p id="stat-low" class="text-xl font-extrabold text-rose-600 mt-0.5">0</p>
+                    </div>
+                </div>
+
+
+                <!-- شريط فلترة وبحث الفاتورة بالاسم، GTIN، الباركود، الكود، الباتش -->
+                <div class="p-3 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+                    <div class="relative flex-1 min-w-[280px] max-w-md">
+                        <input type="text" id="invoice-filter-input" placeholder="🔍 فلترة الفاتورة بالاسم، GTIN، الباركود، كود الصنف، أو الباتش..."
+                               autocomplete="off"
+                               class="w-full pr-9 pl-8 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 shadow-2xs transition">
+                        <span class="absolute right-3 top-2 text-slate-400 text-xs">🔎</span>
+                        <button type="button" id="btn-clear-invoice-filter" class="absolute left-2.5 top-2 text-slate-400 hover:text-slate-600 font-bold text-xs hidden" title="إلغاء الفلترة">✕</button>
+                    </div>
+
+                    <!-- أزرار الفلترة السريعة (Quick Status Filters) -->
+                    <div class="flex items-center gap-1.5 overflow-x-auto text-xs select-none">
+                        <button type="button" class="inv-filter-btn active px-2.5 py-1.5 rounded-lg font-bold text-[11px] transition bg-indigo-600 text-white shadow-2xs" data-filter="all">
+                            الكل (<span id="inv-count-all">0</span>)
+                        </button>
+                        <button type="button" class="inv-filter-btn px-2.5 py-1.5 rounded-lg font-semibold text-[11px] transition bg-white border border-slate-200 text-emerald-700 hover:bg-emerald-50" data-filter="high">
+                            مطابق 100% (<span id="inv-count-high">0</span>)
+                        </button>
+                        <button type="button" class="inv-filter-btn px-2.5 py-1.5 rounded-lg font-semibold text-[11px] transition bg-white border border-slate-200 text-amber-700 hover:bg-amber-50" data-filter="medium">
+                            مقترح (<span id="inv-count-medium">0</span>)
+                        </button>
+                        <button type="button" class="inv-filter-btn px-2.5 py-1.5 rounded-lg font-semibold text-[11px] transition bg-white border border-slate-200 text-rose-700 hover:bg-rose-50" data-filter="low">
+                            غير مطابق (<span id="inv-count-low">0</span>)
+                        </button>
+                        <button type="button" class="inv-filter-btn px-2.5 py-1.5 rounded-lg font-semibold text-[11px] transition bg-white border border-slate-200 text-purple-700 hover:bg-purple-50" data-filter="bonus">
+                            بونص (<span id="inv-count-bonus">0</span>)
+                        </button>
+                    </div>
+
+                    <!-- عداد الأصناف المعروضة -->
+                    <div id="invoice-filter-status" class="text-xs text-slate-500 font-medium shrink-0">
+                        عرض <span id="inv-visible-count" class="font-bold text-indigo-700">0</span> من أصل <span id="inv-total-count" class="font-bold">0</span> صنف
+                    </div>
+                </div>
+
+                <!-- الحاوية المشتركة: عرض صورة الفاتورة الأصلية جنباً إلى جنب مع الجدول -->
+                <div id="invoice-split-container" class="flex flex-col lg:flex-row gap-0 border-t border-slate-200">
+                    
+                    <!-- النصف 1: لوحة صورة الفاتورة المرفوعة الأصلية كما هي -->
+                    <div id="invoice-image-panel" class="w-full lg:w-1/2 border-b lg:border-b-0 lg:border-l border-slate-200 bg-slate-900/95 flex flex-col hidden select-none">
+                        <!-- شريط تحكم الصورة -->
+                        <div class="p-2.5 bg-slate-900 border-b border-slate-800 text-white flex flex-wrap items-center justify-between gap-2 text-xs">
+                            <div class="flex items-center gap-2">
+                                <span class="text-sm">🖼️</span>
+                                <span class="font-bold text-slate-200">صورة الفاتورة الأصلية</span>
+                                <span id="img-zoom-level" class="text-[10px] bg-slate-800 text-indigo-300 px-2 py-0.5 rounded font-mono">100%</span>
+                            </div>
+                            <div class="flex items-center gap-1.5">
+                                <button type="button" id="btn-img-zoom-in" class="bg-slate-800 hover:bg-slate-700 text-white px-2 py-1 rounded text-xs font-bold" title="تكبير">+</button>
+                                <button type="button" id="btn-img-zoom-out" class="bg-slate-800 hover:bg-slate-700 text-white px-2 py-1 rounded text-xs font-bold" title="تصغير">-</button>
+                                <button type="button" id="btn-img-zoom-reset" class="bg-slate-800 hover:bg-slate-700 text-slate-300 px-2 py-1 rounded text-[11px]" title="إعادة ضبط الحجم">100%</button>
+                                <button type="button" id="btn-img-rotate" class="bg-slate-800 hover:bg-slate-700 text-slate-300 px-2 py-1 rounded text-xs" title="تدوير الصورة">⟳</button>
+                                <a id="btn-img-open-newtab" href="#" target="_blank" class="bg-indigo-600 hover:bg-indigo-700 text-white px-2.5 py-1 rounded text-[11px] font-bold flex items-center gap-1" title="فتح الصورة بحجمها الأصلي في نافذة مستقلة">
+                                    <span>نافذة كاملة</span>
+                                    <span>↗</span>
+                                </a>
+                            </div>
+                        </div>
+
+                        <!-- مساحة عرض وتمرير الصورة -->
+                        <div id="invoice-image-scroll-box" class="flex-1 overflow-auto p-4 min-h-[450px] max-h-[75vh] flex items-start justify-center bg-slate-950/70 cursor-grab active:cursor-grabbing">
+                            <img id="invoice-original-img" src="" alt="صورة الفاتورة المرفوعة" class="transition-transform duration-100 origin-top shadow-2xl rounded max-w-full">
+                        </div>
+                    </div>
+
+                    <!-- النصف 2: جدول البنود والمطابقة -->
+                    <div id="invoice-table-panel" class="w-full flex-1 overflow-x-auto">
+                        <table class="w-full text-right border-collapse text-xs">
+                            <thead>
+                                <tr class="bg-slate-200/90 text-slate-800 font-bold border-b border-slate-300 text-[10px] select-none">
+                                    <th class="py-1.5 px-0.5 w-12 text-center select-none">
+                                        <div class="flex items-center justify-center gap-1">
+                                            <input type="checkbox" id="select-all-items" class="cursor-pointer rounded border-slate-400 w-3.5 h-3.5 align-middle" title="تحديد الكل / إلغاء التحديد">
+                                            <span>#</span>
+                                        </div>
+                                    </th>
+                                    <th class="py-1.5 px-0.5 w-[96px] min-w-[90px] text-center font-mono">كود الصنف</th>
+                                    <th class="py-1.5 px-2 min-w-[200px]">اسم الصنف (كرت الصنف - EN)</th>
+                                    <th class="py-1.5 px-1 w-16 text-center">التطابق</th>
+                                    <th class="py-1.5 px-1 w-24 text-center font-mono">GTIN / باركود</th>
+                                    <th class="py-1.5 px-1 w-20 text-center text-emerald-800">سعر البيع</th>
+                                    <th class="py-1.5 px-1 w-20 text-center text-amber-800">سعر التكلفة</th>
+                                    <th class="py-1.5 px-1 w-14 text-center">العدد</th>
+                                    <th class="py-1.5 px-0.5 w-11 text-center text-purple-700">بونص</th>
+                                    <th class="py-1.5 px-0.5 w-[54px] min-w-[52px] text-center text-rose-700">خصم 1%</th>
+                                    <th class="py-1.5 px-0.5 w-[54px] min-w-[52px] text-center text-rose-700">خصم 2%</th>
+                                    <th class="py-1.5 px-1 w-24 text-center font-mono">الباتش نمبر</th>
+                                    <th class="py-1.5 px-1 w-24 text-center font-mono text-indigo-800">الصلاحية</th>
+                                    <th class="py-1.5 px-1 w-16 text-center">إجراء</th>
+                                </tr>
+                                <!-- شريط مطابقة خانات الأعمدة في رأس الجدول مباشرة -->
+                                <tr id="header-column-mapping-row" class="bg-indigo-50/90 border-b-2 border-indigo-200 text-[10px] select-none">
+                                    <th class="py-1 px-0.5 text-center font-bold text-indigo-800" title="مطابقة خانات أعمدة الفاتورة">
+                                        <span class="inline-block bg-indigo-600 text-white text-[9px] px-1 py-0.5 rounded font-bold shadow-2xs">مطابقة</span>
+                                    </th>
+                                    <!-- كود الصنف -->
+                                    <th class="py-1 px-0.5">
+                                        <select class="th-col-map-select w-full p-1 rounded border border-indigo-200 bg-white font-bold text-[10px] text-indigo-900 focus:ring-1 focus:ring-indigo-500 shadow-2xs" data-target-role="code" title="حدد عمود كود الصنف من الفاتورة">
+                                            <option value="">[تلقائي]</option>
+                                        </select>
+                                    </th>
+                                    <!-- اسم الصنف -->
+                                    <th class="py-1 px-1">
+                                        <select class="th-col-map-select w-full p-1 rounded border border-indigo-300 bg-white font-bold text-[10px] text-indigo-950 focus:ring-1 focus:ring-indigo-500 shadow-2xs" data-target-role="name" title="حدد عمود اسم الصنف من الفاتورة">
+                                            <option value="">[اسم الصنف]</option>
+                                        </select>
+                                    </th>
+                                    <!-- التطابق -->
+                                    <th class="py-1 px-0.5 text-center text-slate-400 font-mono text-[9px]">-</th>
+                                    <!-- GTIN / باركود -->
+                                    <th class="py-1 px-0.5 text-center text-slate-400 font-mono text-[9px]">-</th>
+                                    <!-- سعر البيع -->
+                                    <th class="py-1 px-0.5 text-center text-slate-400 font-mono text-[9px]">-</th>
+                                    <!-- سعر التكلفة -->
+                                    <th class="py-1 px-0.5">
+                                        <select class="th-col-map-select w-full p-1 rounded border border-amber-300 bg-white font-bold text-[10px] text-amber-900 focus:ring-1 focus:ring-amber-500 shadow-2xs" data-target-role="cost_price" title="حدد عمود السعر والتكلفة من الفاتورة">
+                                            <option value="">[سعر الفاتورة]</option>
+                                        </select>
+                                    </th>
+                                    <!-- العدد -->
+                                    <th class="py-1 px-0.5">
+                                        <select class="th-col-map-select w-full p-1 rounded border border-indigo-300 bg-white font-bold text-[10px] text-indigo-900 focus:ring-1 focus:ring-indigo-500 shadow-2xs" data-target-role="qty" title="حدد عمود العدد والكمية من الفاتورة">
+                                            <option value="">[العدد]</option>
+                                        </select>
+                                    </th>
+                                    <!-- بونص -->
+                                    <th class="py-1 px-0.5">
+                                        <select class="th-col-map-select w-full p-1 rounded border border-purple-300 bg-white font-bold text-[10px] text-purple-900 focus:ring-1 focus:ring-purple-500 shadow-2xs" data-target-role="bonus" title="حدد عمود البونص من الفاتورة">
+                                            <option value="">[بونص]</option>
+                                        </select>
+                                    </th>
+                                    <!-- خصم 1% -->
+                                    <th class="py-1 px-0.5">
+                                        <select class="th-col-map-select w-full p-1 rounded border border-rose-300 bg-white font-bold text-[10px] text-rose-900 focus:ring-1 focus:ring-rose-500 shadow-2xs" data-target-role="discount_1" title="حدد عمود الخصم 1 من الفاتورة">
+                                            <option value="">[خصم 1%]</option>
+                                        </select>
+                                    </th>
+                                    <!-- خصم 2% -->
+                                    <th class="py-1 px-0.5">
+                                        <select class="th-col-map-select w-full p-1 rounded border border-rose-300 bg-white font-bold text-[10px] text-rose-900 focus:ring-1 focus:ring-rose-500 shadow-2xs" data-target-role="discount_2" title="حدد عمود الخصم 2 من الفاتورة">
+                                            <option value="">[خصم 2%]</option>
+                                        </select>
+                                    </th>
+                                    <!-- الباتش نمبر -->
+                                    <th class="py-1 px-0.5">
+                                        <select class="th-col-map-select w-full p-1 rounded border border-indigo-300 bg-white font-bold text-[10px] text-indigo-900 focus:ring-1 focus:ring-indigo-500 shadow-2xs" data-target-role="batch" title="حدد عمود الباتش من الفاتورة">
+                                            <option value="">[الباتش]</option>
+                                        </select>
+                                    </th>
+                                    <!-- الصلاحية -->
+                                    <th class="py-1 px-0.5">
+                                        <select class="th-col-map-select w-full p-1 rounded border border-indigo-300 bg-white font-bold text-[10px] text-indigo-900 focus:ring-1 focus:ring-indigo-500 shadow-2xs" data-target-role="expiry" title="حدد عمود الصلاحية من الفاتورة">
+                                            <option value="">[الصلاحية]</option>
+                                        </select>
+                                    </th>
+                                    <!-- إجراء -->
+                                    <th class="py-1 px-0.5 text-center">
+                                        <button type="button" id="btn-apply-header-mapping" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-1 px-1 rounded shadow-2xs text-[10px] transition flex items-center justify-center gap-0.5" title="تطبيق التعيين وإعادة المطابقة الفورية في نفس الجدول">
+                                            <span>🔄</span>
+                                            <span>تطبيق</span>
+                                        </button>
+                                    </th>
+                                </tr>
+                            </thead>
+                            <tbody id="items-table-body" class="divide-y divide-slate-100">
+                            </tbody>
+                        </table>
+                    </div>
+
+                </div>
+
+                <!-- شريط أسفل الجدول لتصدير سريع وإجراءات -->
+                <div class="p-3 bg-slate-50 border-t border-slate-200 flex flex-wrap justify-between items-center gap-3">
+                    <span class="text-xs text-slate-500">💡 يمكنك تحديد وحذف بنود معينة، أو مسح الفاتورة كاملة، أو تعديل أي بيان قبل التصدير.</span>
+                    <div class="flex items-center gap-2">
+                        <button id="btn-clear-invoice-bottom" class="bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 font-bold px-3 py-2 rounded-lg text-xs flex items-center gap-1.5 transition">
+                            <span>🗑️ مسح الفاتورة كاملة</span>
+                        </button>
+                        
+                        <button id="btn-export-excel-bottom" class="bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-4 py-2 rounded-lg text-xs flex items-center gap-1.5 transition">
+                            <span>تحميل الفاتورة إكسيل (Excel)</span>
+                            <span>📥</span>
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+        </div>
+
+        <!-- =================== التبويب 2: إدارة كروت ودليل الأصناف =================== -->
+        <div id="view-catalog" class="space-y-6 hidden">
+
+            <!-- شريط العمليات والبحث في كروت الأصناف -->
+            <div class="bg-white rounded-2xl p-6 shadow-sm border border-slate-200/80">
+                <div class="flex flex-wrap items-center justify-between gap-4">
+                    <div>
+                        <h2 class="text-lg font-bold text-slate-800 flex items-center gap-2">
+                            <span>📦 دليل وكروت الأصناف المسجلة</span>
+                            <span id="catalog-total-badge" class="bg-indigo-100 text-indigo-700 text-xs px-2.5 py-0.5 rounded-full font-bold">0 صنف</span>
+                        </h2>
+                        <p class="text-xs text-slate-500 mt-1">
+                            استعرض كروت الأصناف بالكود الرقمي، GTIN، والاسمين العربي والإنجليزي وأسعار البيع والتكلفة.
+                        </p>
+                    </div>
+
+                    <!-- أزرار الإضافة والاستيراد والبحث -->
+                    <div class="flex items-center gap-3">
+                        <button id="btn-open-search-product-modal" class="bg-indigo-600 hover:bg-indigo-700 text-white font-bold px-4 py-2.5 rounded-xl shadow-xs transition flex items-center gap-2 text-xs">
+                            <span>🔍 بحث في كرت الصنف</span>
+                        </button>
+                        <button id="btn-open-new-product-modal" class="bg-slate-800 hover:bg-slate-900 text-white font-bold px-4 py-2.5 rounded-xl shadow-xs transition flex items-center gap-2 text-xs">
+                            <span>➕ صنف جديد</span>
+                        </button>
+                        <button id="btn-open-import-modal" class="bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-4 py-2.5 rounded-xl shadow-xs transition flex items-center gap-2 text-xs">
+                            <span>📥 استيراد أصناف (إكسيل)</span>
+                        </button>
+                        <button id="btn-clear-catalog-full" class="bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 font-bold px-3 py-2.5 rounded-xl transition text-xs">
+                            <span>إفراغ القاعدة</span>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- شريط البحث السريع في الأصناف -->
+                <div class="mt-4 pt-4 border-t border-slate-100 flex flex-wrap items-center gap-3">
+                    <div class="relative flex-1 min-w-[280px]">
+                        <input type="text" id="catalog-search-input" placeholder="ابحث بالاسم العربي، الإنجليزي، الكود الرقمي، GTIN، أو الباركود..."
+                               autocomplete="off"
+                               class="w-full pl-8 pr-10 py-2.5 rounded-xl border border-slate-200 bg-slate-50/50 text-xs focus:outline-none focus:border-indigo-500 focus:bg-white transition">
+                        <svg class="w-4 h-4 text-slate-400 absolute right-3.5 top-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/>
+                        </svg>
+                        <button type="button" id="btn-clear-catalog-search" class="absolute left-3 top-2.5 text-slate-400 hover:text-slate-600 font-bold text-xs hidden" title="مسح البحث">✕</button>
+                    </div>
+                    <span id="catalog-search-count-badge" class="hidden text-xs bg-indigo-50 text-indigo-700 font-bold px-3 py-2 rounded-xl border border-indigo-100"></span>
+                    <button id="btn-refresh-catalog" class="px-3.5 py-2.5 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-100 text-xs font-semibold flex items-center gap-1.5 transition">
+                        <span>تحديث</span>
+                        <span>🔄</span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- جدول كروت الأصناف -->
+            <div class="bg-white rounded-2xl shadow-sm border border-slate-200/80 overflow-hidden">
+                <div class="overflow-x-auto">
+                    <table class="w-full text-right border-collapse text-xs">
+                        <thead>
+                            <tr class="bg-slate-100/80 text-slate-700 font-bold border-b border-slate-200">
+                                <th class="p-3 w-10 text-center">#</th>
+                                <th class="p-3 w-28 font-mono text-center">كود الصنف (أرقام)</th>
+                                <th class="p-3 w-32 font-mono text-center">GTIN</th>
+                                <th class="p-3 w-32 font-mono text-center">الباركود</th>
+                                <th class="p-3 min-w-[200px]">الاسم (عربي)</th>
+                                <th class="p-3 min-w-[200px]">الاسم (انجليزي)</th>
+                                <th class="p-3 w-24 text-center">سعر البيع</th>
+                                <th class="p-3 w-24 text-center">سعر التكلفة</th>
+                                <th class="p-3 w-28 text-center">الإجراءات</th>
+                            </tr>
+                        </thead>
+                        <tbody id="catalog-table-body" class="divide-y divide-slate-100">
+                        </tbody>
+                    </table>
+                </div>
+
+                <div id="catalog-loading" class="p-8 text-center text-slate-400 text-xs hidden">
+                    جاري تحميل كروت الأصناف...
+                </div>
+                <div id="catalog-empty" class="p-12 text-center text-slate-400 text-xs hidden">
+                    لا توجد أصناف مسجلة حالياً. اضغط على "استيراد أصناف" أو "إضافة كرت صنف جديد".
+                </div>
+            </div>
+
+        </div>
+
+    </main>
+
+    <!-- =================== النوافذ المنبثقة (Modals) =================== -->
+
+    <!-- 1. نافذة كرت الصنف (عرض وتحديث / إضافة صنف جديد) -->
+    <div id="modal-product-card" class="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 z-50 hidden">
+        <div class="bg-white rounded-2xl max-w-xl w-full shadow-2xl border border-slate-200 overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+            <!-- رأس النافذة -->
+            <div class="p-5 bg-gradient-to-r from-indigo-900 to-indigo-800 text-white flex justify-between items-center">
+                <div class="flex items-center gap-2">
+                    <span class="text-xl">📋</span>
+                    <div>
+                        <h3 id="modal-product-title" class="font-bold text-base">كرت الصنف</h3>
+                        <p class="text-[11px] text-indigo-200">عرض وتعديل تفاصيل الصنف والمسميات المرتبطة به</p>
+                    </div>
+                </div>
+                <button id="btn-close-product-modal" class="text-indigo-200 hover:text-white text-xl font-bold p-1">✕</button>
+            </div>
+
+            <!-- شريط سياق بند الفاتورة (عند فتح كرت الصنف من الفاتورة) -->
+            <div id="modal-invoice-context-banner" class="hidden px-5 py-2.5 bg-amber-50 border-b border-amber-200 text-amber-900 text-xs flex items-center justify-between">
+                <div class="flex items-center gap-2 truncate">
+                    <span class="bg-amber-200 text-amber-900 text-[10px] px-2 py-0.5 rounded-full font-bold">بند الفاتورة</span>
+                    <span id="modal-ctx-raw-name" class="font-bold text-slate-800 truncate"></span>
+                </div>
+                <span id="modal-ctx-info" class="text-[11px] font-mono text-amber-800 shrink-0 font-bold"></span>
+            </div>
+
+            <!-- شريط البحث الفوري داخل كرت الصنف -->
+            <div class="p-4 bg-indigo-50/70 border-b border-indigo-100 relative">
+                <div class="flex items-center justify-between text-xs mb-1.5">
+                    <label for="prod-modal-search-input" class="font-bold text-indigo-900 flex items-center gap-1.5">
+                        <span class="text-sm">🔍</span>
+                        <span>بحث عن صنف لتحميل كرت الصنف وتعديله:</span>
+                    </label>
+                    <button type="button" id="btn-reset-card-fields" class="text-[11px] text-indigo-600 hover:text-indigo-800 font-bold hover:underline flex items-center gap-1">
+                        <span>➕ تفريغ لإضافة صنف جديد</span>
+                    </button>
+                </div>
+                <div class="relative">
+                    <input type="text" id="prod-modal-search-input" placeholder="ابحث بالاسم (عربي أو انجليزي)، الكود، GTIN، أو الباركود لتحميل كرت الصنف..."
+                           autocomplete="off"
+                           class="w-full py-2 pr-9 pl-8 rounded-xl border border-indigo-200 bg-white text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500 shadow-2xs">
+                    <span class="absolute right-3 top-2.5 text-slate-400 text-xs">🔎</span>
+                    <button type="button" id="btn-clear-modal-search" class="absolute left-3 top-2 text-slate-400 hover:text-slate-600 font-bold text-xs hidden" title="تفريغ البحث">✕</button>
+                </div>
+                <!-- قائمة نتائج البحث المنسدلة داخل كرت الصنف -->
+                <div id="prod-modal-search-dropdown" class="absolute left-4 right-4 top-full mt-1 bg-white border border-slate-200 rounded-xl shadow-2xl max-h-60 overflow-y-auto hidden z-50 divide-y divide-slate-100">
+                </div>
+            </div>
+
+            <!-- نموذج بيانات كرت الصنف -->
+            <form id="form-product-card" class="p-6 space-y-4 max-h-[75vh] overflow-y-auto">
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                    <div>
+                        <label class="block font-bold text-slate-700 mb-1">كود الصنف (أرقام فقط) *</label>
+                        <input type="text" id="prod-field-code" required inputmode="numeric" oninput="this.value=this.value.replace(/\D/g,'')" placeholder="مثال: 1001"
+                               class="w-full p-2.5 rounded-lg border border-slate-200 bg-slate-50 font-mono text-center font-bold text-indigo-700 text-xs focus:bg-white focus:outline-none focus:border-indigo-500">
+                    </div>
+                    <div>
+                        <label class="block font-bold text-slate-700 mb-1">سعر البيع (ر.س) *</label>
+                        <input type="number" step="0.01" id="prod-field-selling-price" required placeholder="0.00"
+                               class="w-full p-2.5 rounded-lg border border-slate-200 text-xs text-center font-bold text-emerald-600 focus:outline-none focus:border-indigo-500">
+                    </div>
+                    <div>
+                        <label class="block font-bold text-slate-700 mb-1">سعر التكلفة (اختياري)</label>
+                        <input type="number" step="0.01" id="prod-field-cost-price" placeholder="0.00"
+                               class="w-full p-2.5 rounded-lg border border-slate-200 text-xs text-center font-bold text-slate-600 focus:outline-none focus:border-indigo-500">
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                    <div>
+                        <label class="block font-bold text-slate-700 mb-1">اسم الصنف (عربي) *</label>
+                        <input type="text" id="prod-field-name-ar" required placeholder="مثال: بنادول اكسترا اقراص 500 مجم"
+                               class="w-full p-2.5 rounded-lg border border-slate-200 text-xs focus:outline-none focus:border-indigo-500">
+                    </div>
+                    <div>
+                        <label class="block font-bold text-slate-700 mb-1">اسم الصنف (انجليزي)</label>
+                        <input type="text" id="prod-field-name-en" placeholder="مثال: Panadol Extra 500mg Tablets" dir="ltr"
+                               class="w-full p-2.5 rounded-lg border border-slate-200 text-xs text-left focus:outline-none focus:border-indigo-500">
+                    </div>
+                </div>
+
+                <!-- خانات الباركودات و GTINs الديناميكية المتعددة -->
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-slate-100 text-xs">
+                    <!-- 1. خانات الباركود الدولي -->
+                    <div class="bg-slate-50/80 p-3 rounded-xl border border-slate-200/80">
+                        <div class="flex items-center justify-between mb-2">
+                            <label class="font-bold text-slate-700 flex items-center gap-1.5">
+                                <span>🏷️ الباركود الدولي</span>
+                                <span id="badge-barcode-count" class="text-[10px] bg-slate-200 text-slate-700 px-1.5 py-0.2 rounded-full font-bold">1</span>
+                            </label>
+                            <button type="button" id="btn-add-barcode-field" class="text-[11px] bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-bold px-2.5 py-1 rounded-lg border border-indigo-200 transition flex items-center gap-1">
+                                <span>➕ إضافة خانة</span>
+                            </button>
+                        </div>
+                        <div id="barcode-inputs-container" class="space-y-1.5 max-h-40 overflow-y-auto pr-0.5">
+                            <!-- يتم توليد خانات الإدخال ديناميكياً -->
+                        </div>
+                    </div>
+
+                    <!-- 2. خانات GTIN -->
+                    <div class="bg-slate-50/80 p-3 rounded-xl border border-slate-200/80">
+                        <div class="flex items-center justify-between mb-2">
+                            <label class="font-bold text-slate-700 flex items-center gap-1.5">
+                                <span>🔢 أرقام GTIN</span>
+                                <span id="badge-gtin-count" class="text-[10px] bg-slate-200 text-slate-700 px-1.5 py-0.2 rounded-full font-bold">1</span>
+                            </label>
+                            <button type="button" id="btn-add-gtin-field" class="text-[11px] bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-bold px-2.5 py-1 rounded-lg border border-indigo-200 transition flex items-center gap-1">
+                                <span>➕ إضافة خانة</span>
+                            </button>
+                        </div>
+                        <div id="gtin-inputs-container" class="space-y-1.5 max-h-40 overflow-y-auto pr-0.5">
+                            <!-- يتم توليد خانات الإدخال ديناميكياً -->
+                        </div>
+                    </div>
+                </div>
+
+                <div class="text-xs">
+                    <label class="block font-bold text-slate-700 mb-1">التصنيف / الفئة (اختياري)</label>
+                    <input type="text" id="prod-field-category" placeholder="مثال: أدوية / مسكنات"
+                           class="w-full p-2.5 rounded-lg border border-slate-200 text-xs focus:outline-none focus:border-indigo-500">
+                </div>
+
+                <!-- احتساب هامش الربح المتوقع -->
+                <div class="mt-2.5 flex items-center justify-between bg-slate-50 border border-slate-200/80 rounded-xl px-3 py-2 text-xs">
+                    <span class="text-slate-500 font-semibold">هامش الربح المحسوب:</span>
+                    <span id="prod-margin-calc" class="font-mono font-bold text-slate-600">0.00 ر.س</span>
+                </div>
+
+                <!-- قسم المسميات المرتبطة من فواتير الموردين (Aliases) -->
+                <div id="product-aliases-container" class="mt-4 pt-4 border-t border-slate-100 text-xs">
+                    <label class="block font-bold text-slate-700 mb-1 flex items-center justify-between">
+                        <span>المسميات المحفوظة في فواتير الموردين المرتبطة بهذا الصنف:</span>
+                        <span id="aliases-count-badge" class="text-[10px] bg-sky-100 text-sky-700 px-2 py-0.5 rounded-full font-bold">0 مسميات</span>
+                    </label>
+                    <p class="text-[11px] text-slate-400 mb-2 leading-relaxed">
+                        عندما يرد أي من هذه المسميات في فاتورة مورد، سيتعرف عليها البرنامج تلقائياً بنسبة 100%.
+                    </p>
+                    <div id="aliases-list" class="flex flex-wrap gap-1.5 min-h-[32px] p-2 bg-slate-50 rounded-xl border border-slate-200/80">
+                        <span class="text-slate-400 text-[11px]">لا توجد مسميات مرتبطة مسجلة بعد.</span>
+                    </div>
+
+                    <!-- إضافة مسمى يدوي جديد -->
+                    <div class="mt-2 flex gap-2">
+                        <input type="text" id="input-new-alias" placeholder="أضف مسمى تجاري/مورد يدوياً لربطه بهذا الصنف..."
+                               class="flex-1 p-2 rounded-lg border border-slate-200 text-xs focus:outline-none focus:border-indigo-500">
+                        <button type="button" id="btn-add-alias" class="bg-sky-600 hover:bg-sky-700 text-white px-3 py-1.5 rounded-lg font-bold text-xs">
+                            ربط مسمى ➕
+                        </button>
+                    </div>
+                </div>
+
+                <!-- أزرار الحفظ والإلغاء -->
+                <div class="mt-6 pt-4 border-t border-slate-200 flex justify-between items-center">
+                    <button type="button" id="btn-delete-product" class="text-rose-600 hover:text-rose-800 text-xs font-bold hover:underline hidden">
+                        🗑️ حذف الصنف
+                    </button>
+                    <div class="flex items-center gap-2 mr-auto">
+                        <button type="button" id="btn-cancel-product-modal" class="px-4 py-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-100 text-xs font-bold transition">
+                            إلغاء
+                        </button>
+                        <button type="submit" class="bg-indigo-600 hover:bg-indigo-700 text-white px-5 py-2 rounded-xl text-xs font-bold shadow hover:shadow-md transition">
+                            💾 حفظ كرت الصنف
+                        </button>
+                    </div>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- 2. نافذة خيارات استيراد أصناف جديدة (دمج أو استبدال) -->
+    <div id="modal-import-catalog" class="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 z-50 hidden">
+        <div class="bg-white rounded-2xl max-w-lg w-full shadow-2xl border border-slate-200 overflow-hidden">
+            <div class="p-5 bg-gradient-to-r from-emerald-800 to-emerald-700 text-white flex justify-between items-center">
+                <div class="flex items-center gap-2">
+                    <span class="text-xl">📥</span>
+                    <div>
+                        <h3 class="font-bold text-base">استيراد أصناف من إكسيل</h3>
+                        <p class="text-[11px] text-emerald-200">اختر طريقة الاستيراد (دمج وتحديث أو استبدال كامل)</p>
+                    </div>
+                </div>
+                <button id="btn-close-import-modal" class="text-emerald-200 hover:text-white text-xl font-bold p-1">✕</button>
+            </div>
+
+            <div class="p-6 space-y-4 text-xs">
+                <!-- اختيار وضع الاستيراد -->
+                <div class="space-y-2">
+                    <label class="font-bold text-slate-700 block">طريقة إضافة الأصناف:</label>
+                    
+                    <label class="flex items-start gap-2.5 p-3 rounded-xl border border-emerald-200 bg-emerald-50/40 cursor-pointer">
+                        <input type="radio" name="import-mode" value="append" checked class="mt-0.5 text-emerald-600">
+                        <div>
+                            <strong class="text-slate-800 block text-xs">إضافة وتحديث الأصناف الجديدة (دمج - الموصى به)</strong>
+                            <span class="text-slate-500 text-[11px]">يتم الاحتفاظ بجميع أصنافك الحالية وإضافة الأصناف الجديدة وتحديث الأسعار للأصناف الموجودة.</span>
+                        </div>
+                    </label>
+
+                    <label class="flex items-start gap-2.5 p-3 rounded-xl border border-slate-200 hover:bg-slate-50 cursor-pointer">
+                        <input type="radio" name="import-mode" value="replace" class="mt-0.5 text-rose-600">
+                        <div>
+                            <strong class="text-slate-800 block text-xs">استبدال قاعدة الأصناف بالكامل</strong>
+                            <span class="text-slate-500 text-[11px]">حذف الأصناف المسجلة الحالية وإحلال الأصناف المرفوعة في الملف الجديد مكانها بالكامل.</span>
+                        </div>
+                    </label>
+                </div>
+
+                <!-- مساحة رفع الملف -->
+                <div id="modal-import-dropzone" class="border-2 border-dashed border-emerald-300 hover:border-emerald-500 bg-emerald-50/50 rounded-xl p-6 text-center cursor-pointer transition">
+                    <input type="file" id="modal-import-file-input" accept=".xlsx, .xls, .csv" class="hidden">
+                    <div class="pointer-events-none">
+                        <svg class="w-10 h-10 text-emerald-600 mx-auto mb-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"/>
+                        </svg>
+                        <p class="font-bold text-slate-700 text-xs">اضغط هنا لاختيار ملف الإكسيل</p>
+                        <p class="text-[11px] text-slate-400 mt-1">.xlsx, .xls, .csv</p>
+                    </div>
+                </div>
+
+                <div id="modal-import-status" class="text-center font-bold hidden"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 3. نافذة المطابقة والتحديد اليدوي لأعمدة ملف الأصناف (Manual Column Mapping) -->
+    <div id="modal-column-mapping" class="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 z-50 hidden">
+        <div class="bg-white rounded-2xl max-w-4xl w-full shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[92vh]">
+            
+            <!-- رأس النافذة -->
+            <div class="p-5 bg-gradient-to-r from-indigo-900 to-indigo-800 text-white flex justify-between items-center shrink-0">
+                <div class="flex items-center gap-2.5">
+                    <div class="w-9 h-9 rounded-xl bg-indigo-700/80 flex items-center justify-center text-lg">🗂️</div>
+                    <div>
+                        <h3 class="font-bold text-base">تحديد ومطابقة أعمدة ملف الأصناف يدوياً</h3>
+                        <p class="text-xs text-indigo-200">اختر من القوائم المنسدلة العمود المناسب لكل حقل في برنامجك مع معاينة حية للملف</p>
+                    </div>
+                </div>
+                <button id="btn-close-mapping-modal" class="text-indigo-200 hover:text-white text-xl font-bold p-1">✕</button>
+            </div>
+
+            <!-- جسم النافذة القابل للتمرير -->
+            <div class="p-6 overflow-y-auto space-y-6 text-xs flex-1">
+                
+                <!-- بطاقة تفاصيل الملف المرفوع -->
+                <div class="flex flex-wrap items-center justify-between gap-3 bg-indigo-50/70 p-3.5 rounded-xl border border-indigo-100">
+                    <div class="flex items-center gap-2">
+                        <span class="text-indigo-600 font-bold">📄 الملف المرفوع:</span>
+                        <span id="mapping-file-name" class="font-bold text-slate-800 text-xs">...</span>
+                    </div>
+                    <div class="flex items-center gap-3 text-slate-600">
+                        <span>إجمالي الصفوف: <strong id="mapping-rows-count" class="text-indigo-700 font-bold">0</strong></span>
+                        <span>الأعمدة المكتشفة: <strong id="mapping-cols-count" class="text-indigo-700 font-bold">0</strong></span>
+                    </div>
+                </div>
+
+                <!-- قسم تعيين الأعمدة يدوياً -->
+                <div>
+                    <div class="flex items-center justify-between mb-3">
+                        <h4 class="font-bold text-sm text-slate-800 flex items-center gap-1.5">
+                            <span>🎯</span>
+                            <span>مطابقة حقول كرت الصنف مع أعمدة ملف الإكسيل:</span>
+                        </h4>
+                        <span class="text-[11px] text-slate-400">الحقول بعلامة (*) أساسية للمطابقة</span>
+                    </div>
+
+                    <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                        
+                        <!-- 1. كود الصنف (أرقام فقط) -->
+                        <div class="bg-slate-50 p-3.5 rounded-xl border border-slate-200 focus-within:border-indigo-500 focus-within:bg-indigo-50/20 transition">
+                            <label class="block font-bold text-slate-800 mb-1 flex items-center justify-between">
+                                <span>كود الصنف (الرقم التعريفي) *</span>
+                                <span class="text-[10px] text-amber-600 bg-amber-50 px-1.5 py-0.5 rounded font-normal">أرقام فقط</span>
+                            </label>
+                            <select id="map-select-code" class="w-full p-2 rounded-lg border border-slate-300 bg-white font-semibold text-xs text-indigo-900 focus:outline-none focus:ring-1 focus:ring-indigo-500">
+                                <!-- سيتم ملؤه ديناميكياً -->
+                            </select>
+                            <p class="text-[10px] text-slate-400 mt-1">يستخرج الأرقام فقط لاستخدامه كمعرّف دائم في الفواتير</p>
+                        </div>
+
+                        <!-- 2. اسم الصنف عربي -->
+                        <div class="bg-slate-50 p-3.5 rounded-xl border border-slate-200 focus-within:border-indigo-500 focus-within:bg-indigo-50/20 transition">
+                            <label class="block font-bold text-slate-800 mb-1 flex items-center justify-between">
+                                <span>اسم الصنف (بالعربية) *</span>
+                                <span class="text-[10px] text-emerald-600 bg-emerald-50 px-1.5 py-0.5 rounded font-normal">أساسي</span>
+                            </label>
+                            <select id="map-select-name-ar" class="w-full p-2 rounded-lg border border-slate-300 bg-white font-semibold text-xs text-indigo-900 focus:outline-none focus:ring-1 focus:ring-indigo-500">
+                            </select>
+                            <p class="text-[10px] text-slate-400 mt-1">الاسم التجاري أو العلمي باللغة العربية</p>
+                        </div>
+
+                        <!-- 3. اسم الصنف إنجليزي -->
+                        <div class="bg-slate-50 p-3.5 rounded-xl border border-slate-200 focus-within:border-indigo-500 focus-within:bg-indigo-50/20 transition">
+                            <label class="block font-bold text-slate-800 mb-1 flex items-center justify-between">
+                                <span>اسم الصنف (بالانجليزية)</span>
+                                <span class="text-[10px] text-slate-400">اختياري</span>
+                            </label>
+                            <select id="map-select-name-en" class="w-full p-2 rounded-lg border border-slate-300 bg-white font-semibold text-xs text-indigo-900 focus:outline-none focus:ring-1 focus:ring-indigo-500">
+                            </select>
+                            <p class="text-[10px] text-slate-400 mt-1">الاسم بالإنجليزية لمطابقة فواتير الشركات الأجنبية</p>
+                        </div>
+
+                        <!-- 4. الباركود الدولي الأساسي -->
+                        <div class="bg-slate-50 p-3.5 rounded-xl border border-slate-200 focus-within:border-indigo-500 focus-within:bg-indigo-50/20 transition">
+                            <label class="block font-bold text-slate-800 mb-1 flex items-center justify-between">
+                                <span>الباركود الدولي الأساسي (Barcode 1)</span>
+                                <span class="text-[10px] text-slate-400">اختياري</span>
+                            </label>
+                            <select id="map-select-barcode" class="w-full p-2 rounded-lg border border-slate-300 bg-white font-semibold text-xs text-indigo-900 focus:outline-none focus:ring-1 focus:ring-indigo-500">
+                            </select>
+                            <p class="text-[10px] text-slate-400 mt-1">الباركود الرئيسي للصنف</p>
+                        </div>
+
+                        <!-- 5. رقم GTIN الأساسي -->
+                        <div class="bg-slate-50 p-3.5 rounded-xl border border-slate-200 focus-within:border-indigo-500 focus-within:bg-indigo-50/20 transition">
+                            <label class="block font-bold text-slate-800 mb-1 flex items-center justify-between">
+                                <span>رقم GTIN الأساسي (14 رقم)</span>
+                                <span class="text-[10px] text-slate-400">اختياري</span>
+                            </label>
+                            <select id="map-select-gtin" class="w-full p-2 rounded-lg border border-slate-300 bg-white font-semibold text-xs text-indigo-900 focus:outline-none focus:ring-1 focus:ring-indigo-500">
+                            </select>
+                            <p class="text-[10px] text-slate-400 mt-1">رمز GTIN الأساسي المعتمد</p>
+                        </div>
+
+                        <!-- 5.1 باركود إضافي 1 (Extra Barcode 1) -->
+                        <div class="bg-indigo-50/40 p-3.5 rounded-xl border border-indigo-200/80 focus-within:border-indigo-500 focus-within:bg-indigo-50/60 transition">
+                            <label class="block font-bold text-indigo-950 mb-1 flex items-center justify-between">
+                                <span>🏷️ باركود إضافي (1)</span>
+                                <span class="text-[10px] bg-indigo-100 text-indigo-700 px-1.5 py-0.5 rounded font-bold">متعدد</span>
+                            </label>
+                            <select id="map-select-extra-barcode-1" class="w-full p-2 rounded-lg border border-indigo-300 bg-white font-semibold text-xs text-indigo-900 focus:outline-none focus:ring-1 focus:ring-indigo-500">
+                            </select>
+                            <p class="text-[10px] text-indigo-600 mt-1">عمود لباركود إضافي آخر لنفس الصنف</p>
+                        </div>
+
+                        <!-- 5.2 باركود إضافي 2 (Extra Barcode 2) -->
+                        <div class="bg-indigo-50/40 p-3.5 rounded-xl border border-indigo-200/80 focus-within:border-indigo-500 focus-within:bg-indigo-50/60 transition">
+                            <label class="block font-bold text-indigo-950 mb-1 flex items-center justify-between">
+                                <span>🏷️ باركود إضافي (2)</span>
+                                <span class="text-[10px] bg-indigo-100 text-indigo-700 px-1.5 py-0.5 rounded font-bold">متعدد</span>
+                            </label>
+                            <select id="map-select-extra-barcode-2" class="w-full p-2 rounded-lg border border-indigo-300 bg-white font-semibold text-xs text-indigo-900 focus:outline-none focus:ring-1 focus:ring-indigo-500">
+                            </select>
+                            <p class="text-[10px] text-indigo-600 mt-1">عمود لباركود ثالث أو فرعي</p>
+                        </div>
+
+                        <!-- 5.3 رقم GTIN إضافي (Extra GTIN) -->
+                        <div class="bg-indigo-50/40 p-3.5 rounded-xl border border-indigo-200/80 focus-within:border-indigo-500 focus-within:bg-indigo-50/60 transition">
+                            <label class="block font-bold text-indigo-950 mb-1 flex items-center justify-between">
+                                <span>🔢 رقم GTIN إضافي</span>
+                                <span class="text-[10px] bg-indigo-100 text-indigo-700 px-1.5 py-0.5 rounded font-bold">متعدد</span>
+                            </label>
+                            <select id="map-select-extra-gtin-1" class="w-full p-2 rounded-lg border border-indigo-300 bg-white font-semibold text-xs text-indigo-900 focus:outline-none focus:ring-1 focus:ring-indigo-500">
+                            </select>
+                            <p class="text-[10px] text-indigo-600 mt-1">عمود لـ GTIN ثانٍ لنفس الصنف</p>
+                        </div>
+
+                        <!-- 6. سعر البيع -->
+                        <div class="bg-slate-50 p-3.5 rounded-xl border border-slate-200 focus-within:border-indigo-500 focus-within:bg-indigo-50/20 transition">
+                            <label class="block font-bold text-slate-800 mb-1 flex items-center justify-between">
+                                <span>سعر البيع للجمهور *</span>
+                                <span class="text-[10px] text-emerald-600 bg-emerald-50 px-1.5 py-0.5 rounded font-normal">أساسي</span>
+                            </label>
+                            <select id="map-select-selling" class="w-full p-2 rounded-lg border border-slate-300 bg-white font-semibold text-xs text-emerald-700 focus:outline-none focus:ring-1 focus:ring-indigo-500">
+                            </select>
+                            <p class="text-[10px] text-slate-400 mt-1">سعر البيع المسجل في الصيدلية / المتجر</p>
+                        </div>
+
+                        <!-- 7. سعر التكلفة -->
+                        <div class="bg-slate-50 p-3.5 rounded-xl border border-slate-200 focus-within:border-indigo-500 focus-within:bg-indigo-50/20 transition">
+                            <label class="block font-bold text-slate-800 mb-1 flex items-center justify-between">
+                                <span>سعر التكلفة (الشراء)</span>
+                                <span class="text-[10px] text-slate-400">اختياري</span>
+                            </label>
+                            <select id="map-select-cost" class="w-full p-2 rounded-lg border border-slate-300 bg-white font-semibold text-xs text-slate-700 focus:outline-none focus:ring-1 focus:ring-indigo-500">
+                            </select>
+                            <p class="text-[10px] text-slate-400 mt-1">سعر شراء الصنف الأساسي (إن وجد)</p>
+                        </div>
+
+                        <!-- 8. التصنيف / الفئة -->
+                        <div class="bg-slate-50 p-3.5 rounded-xl border border-slate-200 focus-within:border-indigo-500 focus-within:bg-indigo-50/20 transition">
+                            <label class="block font-bold text-slate-800 mb-1 flex items-center justify-between">
+                                <span>التصنيف / المجموعة</span>
+                                <span class="text-[10px] text-slate-400">اختياري</span>
+                            </label>
+                            <select id="map-select-category" class="w-full p-2 rounded-lg border border-slate-300 bg-white font-semibold text-xs text-slate-700 focus:outline-none focus:ring-1 focus:ring-indigo-500">
+                            </select>
+                            <p class="text-[10px] text-slate-400 mt-1">مجموعة الصنف أو القسم التابع له</p>
+                        </div>
+
+                    </div>
+                </div>
+
+                <!-- جدول المعاينة الحية لبيانات الملف -->
+                <div class="space-y-2">
+                    <div class="flex items-center justify-between">
+                        <h4 class="font-bold text-sm text-slate-800 flex items-center gap-1.5">
+                            <span>👁️</span>
+                            <span>معاينة حية من ملفك (أول 3 صفوف للتأكد):</span>
+                        </h4>
+                        <span class="text-[11px] text-slate-400">تحقق من صحة الأعمدة ومحتواها</span>
+                    </div>
+                    <div class="border border-slate-200 rounded-xl overflow-x-auto max-h-48 bg-white shadow-xs">
+                        <table class="w-full text-right text-xs border-collapse">
+                            <thead id="mapping-preview-thead" class="bg-slate-100 text-slate-700 font-bold sticky top-0 border-b border-slate-200">
+                                <!-- سيتم ملؤه ديناميكياً -->
+                            </thead>
+                            <tbody id="mapping-preview-tbody" class="divide-y divide-slate-100 font-mono text-[11px]">
+                                <!-- سيتم ملؤه ديناميكياً -->
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <!-- وضع الاستيراد (دمج أو استبدال) -->
+                <div class="p-3.5 bg-slate-50 rounded-xl border border-slate-200 flex flex-wrap items-center justify-between gap-3">
+                    <span class="font-bold text-slate-700">طريقة استيراد البيانات:</span>
+                    <div class="flex items-center gap-4">
+                        <label class="flex items-center gap-1.5 cursor-pointer font-semibold text-slate-800">
+                            <input type="radio" name="mapping-import-mode" value="append" checked class="text-indigo-600 focus:ring-indigo-500">
+                            <span>دمج وتحديث الأصناف (الموصى به)</span>
+                        </label>
+                        <label class="flex items-center gap-1.5 cursor-pointer font-semibold text-rose-700">
+                            <input type="radio" name="mapping-import-mode" value="replace" class="text-rose-600 focus:ring-rose-500">
+                            <span>استبدال الدليل بالكامل</span>
+                        </label>
+                    </div>
+                </div>
+
+                <!-- رسالة الحالة -->
+                <div id="mapping-import-status" class="text-center font-bold hidden py-1"></div>
+
+            </div>
+
+            <!-- تذييل وأزرار الإجراء -->
+            <div class="p-4 bg-slate-50 border-t border-slate-200 flex justify-between items-center shrink-0">
+                <button type="button" id="btn-cancel-mapping-modal" class="px-5 py-2 rounded-xl border border-slate-300 text-slate-700 hover:bg-slate-200 font-bold text-xs transition">
+                    إلغاء
+                </button>
+                <button type="button" id="btn-confirm-mapped-import" class="bg-indigo-600 hover:bg-indigo-700 text-white px-6 py-2.5 rounded-xl font-bold text-xs shadow-md hover:shadow-lg transition flex items-center gap-2">
+                    <span>✅</span>
+                    <span>تأكيد واستيراد الأصناف الآن</span>
+                </button>
+            </div>
+
+        </div>
+    </div>
+
+    <!-- 4. نافذة مراجعة وتعيين أعمدة الفاتورة يدوياً تفصيلاً تحت بعضها -->
+    <div id="modal-invoice-column-mapping" class="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-3 z-50 hidden">
+        <div class="bg-white rounded-2xl max-w-7xl w-full h-[90vh] shadow-2xl border border-slate-200 flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+            
+            <!-- رأس النافذة -->
+            <div class="p-4 bg-gradient-to-r from-indigo-900 to-indigo-800 text-white flex justify-between items-center shrink-0">
+                <div class="flex items-center gap-2.5">
+                    <span class="text-2xl">📑</span>
+                    <div>
+                        <h3 class="font-bold text-base flex items-center gap-2">
+                            <span>مراجعة وتعيين أعمدة الفاتورة المستخرجة</span>
+                            <span id="inv-map-badge-count" class="bg-emerald-500 text-white text-[11px] px-2 py-0.5 rounded-full font-bold">13 صنفاً</span>
+                        </h3>
+                        <p class="text-[11px] text-indigo-200 mt-0.5">
+                            تم استخراج تفاصيل الفاتورة كأعمدة مستقلة تحت بعضها. حدد دلالة كل عمود من القائمة المنسدلة في رأسه (أو اترك التخمين التلقائي)، ثم اضغط اعتماد ومطابقة.
+                        </p>
+                    </div>
+                </div>
+                <button type="button" id="btn-close-inv-mapping-modal" class="text-indigo-200 hover:text-white text-2xl font-bold p-1 transition">✕</button>
+            </div>
+
+            <!-- شريط الملاحظة الإرشادية -->
+            <div class="px-5 py-2.5 bg-indigo-50/80 border-b border-indigo-100 flex flex-wrap items-center justify-between gap-3 text-xs shrink-0">
+                <div class="flex items-center gap-2 text-indigo-900">
+                    <span class="text-base">💡</span>
+                    <span><strong>تحكم يدوي كامل:</strong> إذا كان هناك عمود لأرقام التشغيلات (الباتش) أو الصلاحية أو الأعداد غير واضح المسمى، حدده بنفسك من القائمة المنسدلة في رأس العمود.</span>
+                </div>
+                <div class="flex items-center gap-2 text-[11px] text-slate-500 font-bold">
+                    <span>عدد الأعمدة: <strong id="inv-map-cols-count" class="text-indigo-700">0</strong></span>
+                    <span>•</span>
+                    <span>عدد البنود: <strong id="inv-map-rows-count" class="text-emerald-700">0</strong></span>
+                </div>
+            </div>
+
+            <!-- جدول معاينة وتعيين الأعمدة مع التمرير الأفقي والعمودي -->
+            <div class="flex-1 overflow-auto p-4 bg-slate-50/40">
+                <div class="border border-slate-200 rounded-xl overflow-hidden bg-white shadow-xs">
+                    <table class="w-full text-right text-xs border-collapse">
+                        <thead id="inv-map-thead" class="bg-slate-100 text-slate-800 sticky top-0 z-10 border-b border-slate-200 shadow-xs">
+                            <!-- سيتم توليد ترويسة الأعمدة وقوائم الاختيار ديناميكياً -->
+                        </thead>
+                        <tbody id="inv-map-tbody" class="divide-y divide-slate-100 font-mono text-[11px]">
+                            <!-- سيتم توليد الصفوف وقيم كل تفصيلة ديناميكياً -->
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <!-- رسالة التنبيه / الحالة -->
+            <div id="inv-map-status" class="px-5 py-1 text-center font-bold text-xs hidden"></div>
+
+            <!-- تذييل وأزرار الإجراء -->
+            <div class="p-4 bg-slate-50 border-t border-slate-200 flex justify-between items-center shrink-0">
+                <button type="button" id="btn-cancel-inv-mapping" class="px-5 py-2 rounded-xl border border-slate-300 text-slate-700 hover:bg-slate-200 font-bold text-xs transition">
+                    إلغاء
+                </button>
+                <div class="flex items-center gap-2">
+                    <button type="button" id="btn-apply-inv-mapping" class="bg-emerald-600 hover:bg-emerald-700 text-white px-6 py-2.5 rounded-xl font-bold text-xs shadow-md hover:shadow-lg transition flex items-center gap-2">
+                        <span>✅</span>
+                        <span>اعتماد الأعمدة وتطبيق المطابقة التلقائية</span>
+                    </button>
+                </div>
+            </div>
+
+        </div>
+    </div>
+
+    <!-- تذييل الصفحة -->
+    <footer class="bg-slate-100 border-t border-slate-200 py-3 text-center text-xs text-slate-500">
+        نظام مطابقة الفواتير وإدارة كروت الأصناف © 2026 - يعمل محلياً بأمان وبدون إنترنت
+    </footer>
+
+    <!-- ملف السكريبت -->
+    <script src="app.js?v=20261109_v10"></script>
+</body>
+</html>

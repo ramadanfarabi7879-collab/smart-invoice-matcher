@@ -1,0 +1,5 @@
+#1: raw_name=Product NADOæ 120MG IZOMG | code= | barcode= | qty=2 | bonus=0 | price=1.0 | disc1=0.0 | batch=31-12-2027 | exp=31/12/2027
+#2: raw_name=æXODINE MG TAB | code= | barcode= | qty=1 | bonus=0 | price=0.0 | disc1=0.0 | batch=31-12-2027 | exp=31/12/2027
+#3: raw_name=EH G fiEH EYE LUBR SOL IOML 160ÆS | code= | barcode= | qty=30 | bonus=0 | price=2.0 | disc1=0.0 | batch=LUBR | exp=
+#4: raw_name=too INHD(A MG INOCOOY'L SMG Sl.Jæ S MEBO OINT 30G | code= | barcode= | qty=2 | bonus=0 | price=6.0 | disc1=0.0 | batch=1265 | exp=
+#5: raw_name=MEBO CINTISGM IS IS | code= | barcode= | qty=1 | bonus=0 | price=217.5 | disc1=0.0 | batch=10020639000135 | exp=

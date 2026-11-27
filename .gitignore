@@ -1,0 +1,15 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Temporary and upload files
+temp/
+data/last_uploaded_invoice.*
+data/*.tmp
+
+# Environment and logs
+*.log
+.venv/
+venv/
+ENV/

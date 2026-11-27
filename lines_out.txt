@@ -1,0 +1,29 @@
+Header index: 1, Footer index: 30, Table lines count: 28
+L0 (y=108.4): fw='الصف' (x=220.8) | has_date=False | has_bc=False | text=الصف 1 حصم 2 تصم ة صر الاحمالى
+L1 (y=131.6): fw=')NADOæ' (x=65.2) | has_date=False | has_bc=False | text=)NADOæ 120MG TABLET 16.25 16.66% 0.00% 0.00%
+L2 (y=150): fw='ل' (x=64.8) | has_date=False | has_bc=False | text=ل حوم ملحرام كس فساد 10 16.25 27.07 07. 0.00 0.00 I2S.C3
+L3 (y=170.8): fw='0000001000978' (x=88.8) | has_date=True | has_bc=True | text=0000001000978 1000978 10020656000013 2501020 31-12-2027
+L4 (y=194.4): fw='IZOMG' (x=133.6) | has_date=False | has_bc=False | text=IZOMG TABLET 2 16.25 16.66% 0.00% 0.00%
+L5 (y=211.6): fw='لم' (x=64.8) | has_date=False | has_bc=False | text=لم حوب ملحرام 120 فسادكسي 10 16.25 27.07 07. 0.00 0.00 135.43
+L6 (y=233.6): fw='0000001000978' (x=88.8) | has_date=True | has_bc=True | text=0000001000978 1000978 10020705000036 2501020 31-12-2027
+L7 (y=257.2): fw='æXODINE' (x=63.6) | has_date=False | has_bc=False | text=æXODINE 220 MG 14 TAB 15 16.85 16.66% 0.00% 0.00%
+L8 (y=272.8): fw='9' (x=23.2) | has_date=False | has_bc=False | text=9 حوب 14 مع 120 فكسودبى 30 16-85 84-22 0.00 0.00 421-23
+L9 (y=296): fw='0000001001007' (x=87.6) | has_date=False | has_bc=True | text=0000001001007 1001007 10020704000100 5TU13S 22-09-zczs
+L10 (y=320): fw='@EH•+' (x=62) | has_date=False | has_bc=False | text=@EH•+ ?G 0 GEL 2 46.10 16.66% 0.00% 0.00%
+L11 (y=336.8): fw='معرده' (x=62.4) | has_date=False | has_bc=False | text=معرده حرعه 20 حل فرسي ها 20 46. IO 153.61 0.00 0.00 æE_.é7
+L12 (y=358.8): fw='0000001013790' (x=86) | has_date=False | has_bc=True | text=0000001013790 1013790 10020720000043 DD9030
+L13 (y=382.8): fw='fiEH++' (x=61.2) | has_date=False | has_bc=False | text=fiEH++ EYE LUBR SOL IOML - (160ÆS) 4 59.00 16.66% 0.00% 0.00% 9S3.4•_
+L14 (y=398.8): fw='على' (x=61.6) | has_date=False | has_bc=False | text=على 10 سول لوبر إك هرسي 20 59.00 196.59 0.00 0.00 9S3
+L15 (y=421.1): fw='000000' (x=86) | has_date=False | has_bc=True | text=000000 too 1265 1001265 10020704000072 CF9003 ZZ-Cé-ZCZS
+L16 (y=444.3): fw='INHD(A' (x=60.8) | has_date=False | has_bc=False | text=INHD(A 40 MG 2 25.65 16.66% 0.00% 0.00%
+L17 (y=461.1): fw='ملحم' (x=61.6) | has_date=False | has_bc=False | text=ملحم 40 اسهكسا 20 25.65 sو 85.47 47. 0.00 0.00 429.53 ى
+L18 (y=483.9): fw='0193991030503' (x=86.4) | has_date=False | has_bc=True | text=0193991030503 1030503 10020724000063 AB15361A C،S.
+L19 (y=508.7): fw="INOCOOY'L" (x=61.6) | has_date=False | has_bc=False | text=INOCOOY'L SMG Sl.Jæ 7.55 16.66% 0.00% 0.00%
+L20 (y=525.5): fw='علس' (x=62) | has_date=False | has_bc=False | text=علس ملحم S كودل لاكسو 10 7.55 12.58 0.00 0.00 62.92
+L21 (y=547.5): fw='0000001027994' (x=87.2) | has_date=False | has_bc=True | text=0000001027994 1027994 10020703000054 13307
+L22 (y=570.7): fw='MEBO' (x=62.4) | has_date=False | has_bc=False | text=MEBO OINT 30G 6 75.00 14.50% 0.00% 0.00%
+L23 (y=584.7): fw='4' (x=24.4) | has_date=False | has_bc=False | text=4 حى (3 الوس عسو 20 75.00 217.50 o.eo
+L24 (y=607.5): fw='0000001001590' (x=89.6) | has_date=False | has_bc=True | text=0000001001590 1001590 10020639000134 13077
+L25 (y=629.1): fw='MEBO' (x=66.4) | has_date=False | has_bc=False | text=MEBO CINTISGM 6 45.00 0.00% o.eeo,o
+L26 (y=643.9): fw='IS' (x=18.8) | has_date=False | has_bc=False | text=IS ملحراص IS مرهم سسو 20 45 0. 130.50 0.00 o ل .eo S2.9é'
+L27 (y=665.1): fw='0000001001592' (x=92.4) | has_date=False | has_bc=True | text=0000001001592 1001592 10020639000135
