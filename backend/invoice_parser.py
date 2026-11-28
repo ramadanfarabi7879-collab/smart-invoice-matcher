@@ -915,6 +915,7 @@ def parse_excel_invoice(file_path: str) -> List[Dict[str, Any]]:
 
 def _visual_normalize_variants(text: str):
     import unicodedata
+    from .normalizer import normalize_arabic
     raw = str(text or '')
     nfkc = unicodedata.normalize('NFKC', raw)
     rev = ' '.join(w[::-1] if re.search(r'[\u0600-\u06FF]', w) else w for w in reversed(nfkc.split()))
