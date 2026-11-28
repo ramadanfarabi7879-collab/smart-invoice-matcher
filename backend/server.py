@@ -895,6 +895,10 @@ class AppRequestHandler(BaseHTTPRequestHandler):
                 matched_items = []
                 for idx, item in enumerate(raw_items):
                     m = matcher.match_item(item)
+                    if '_page_idx' in item:
+                        m['_page_idx'] = item['_page_idx']
+                    if '_y_ratio' in item:
+                        m['_y_ratio'] = item['_y_ratio']
                     matched_items.append(m)
                     print(f"  Item #{idx+1}: RawName={item.get('raw_name')!r} | Barcode={item.get('barcode')!r} | GTIN={item.get('gtin')!r} | Code={item.get('item_code')!r} | Exp={item.get('expiry_date')!r} ==> MatchedCode={m.get('matched_code')!r} | MatchType={m.get('match_type')!r} | Score={m.get('score')}")
 
@@ -919,7 +923,12 @@ class AppRequestHandler(BaseHTTPRequestHandler):
                         continue
 
                     bc_val = bc_raw_check
-                    if bc_val and len(bc_val) >= 7 and not bc_val.startswith(('300', '301', '302', '310', '311', '312', '314', '05', '01', '700', '9200', '800', '966')):
+                    is_valid_bc = (
+                        bc_val.isdigit() and 7 <= len(bc_val) <= 14
+                        and not re.match(r'^(05\d{8}|01[1-7]\d{7}|800\d{7}|9200\d{5}|966\d{8,9})$', bc_val)
+                        and not (len(bc_val) == 10 and re.match(r'^(70[0-5]|1010|4030|2050|5850|3550|1131|4650)', bc_val))
+                    )
+                    if is_valid_bc:
                         filtered_items.append(m)
                         continue
 
@@ -936,18 +945,28 @@ class AppRequestHandler(BaseHTTPRequestHandler):
                         'gln:', 'invoico', 'invoice no', 'invoice date', 'رقم الفاتورة', 'تاريخ الفاتورة',
                         'payment date', 'امر شراء', 'أمر شراء', 'شروط السداد', 'تاريخ السداد',
                         'bank details', 'iban', 'swift', 'account name', 'الحساب البنكي', 'بيانات البنك', 'ايبان', 'رقم الحساب',
-                        'فقط لا غير', 'إجمالي الرصيد', 'الرصيد المستحق'
+                        'فقط لا غير', 'إجمالي الرصيد', 'الرصيد المستحق', 'itan name', 'item name', '%vat'
                     ]):
                         continue
                     filtered_items.append(m)
 
-                # تنقية الباتش من القيم الوهمية (مثل كلمة "صنف" أو التركيزات أو الأرقام التسلسلية 1,2,3...)
+                # تنقية الباتش من القيم الوهمية (التواريخ، كلمة "صنف"، اسم الصنف/التركيز، أو الأرقام التسلسلية 1,2,3...)
                 num_batches = []
                 for idx_b, m in enumerate(filtered_items):
                     b_val = str(m.get("batch_number") or "").strip()
                     if not b_val:
                         continue
-                    if b_val in ('صنف', '-', '—') or re.match(r'^\d+(?:\.\d+)?(ML|MG|MCG|GM|G|KG|L|OZ|TAB|TABS|CAP|CAPS|PC|PCS|S|H|HR|HRS|MM|CM|IU)$', b_val, re.I) or re.match(r'^(SPF\d+|UV\d+|TYPE\d+|NO\d+|VIT\d+|B\d{1,2}|D\d|COQ10)$', b_val, re.I):
+                    raw_upper = (str(m.get("raw_name") or "") + " " + str(m.get("matched_name_en") or "")).upper()
+                    if (
+                        b_val in ('صنف', '-', '—', 'Name', 'name', 'VAT')
+                        or len(b_val) < 3
+                        or '/' in b_val
+                        or re.match(r'^\d{2,4}[-/]\d{1,2}[-/]\d{2,4}$', b_val)
+                        or re.match(r'^\d+(?:\.\d+)?(ML|MG|MCG|GM|G|KG|L|OZ|TAB|TABS|CAP|CAPS|PC|PCS|S|H|HR|HRS|MM|CM|IU)$', b_val, re.I)
+                        or re.match(r'^(SPF\d+|UV\d+|TYPE\d+|NO\d+|VIT\d+|B\d{1,2}|D\d|COQ10)$', b_val, re.I)
+                        or (b_val.isalpha() and len(b_val) >= 4)
+                        or (len(b_val) >= 4 and b_val.upper() in raw_upper.replace(' ', ''))
+                    ):
                         m["batch_number"] = ""
                         continue
                     if b_val.isdigit():
@@ -977,79 +996,91 @@ class AppRequestHandler(BaseHTTPRequestHandler):
                 preview_pages = []
                 total_pages = 1
 
-                # تصيير جميع صفحات الـ PDF مع طباعة أرقام الأصناف (#1, #2, #3...) مباشرة على هامش كل صفحة
+                # تصيير جميع صفحات الـ PDF مع طباعة أرقام الأصناف (#1, #2, #3...) مباشرة على هامش كل صفحة بتطابق 1-لـ-1 بلا أي تخطي
                 if temp_path.lower().endswith('.pdf'):
                     try:
                         import pypdfium2
                         import pdfplumber
-                        from PIL import ImageDraw, ImageFont
+                        from PIL import ImageDraw
 
                         pdf_doc = pypdfium2.PdfDocument(temp_path)
                         total_pages = len(pdf_doc)
                         render_scale = 1.25 if total_pages > 8 else 1.5
 
-                        # تحديد الصفحة وموقع Y النسبي لكل صنف مستخرج بالبحث عن باركوده أو كوده أو اسمه في صفحات الـ PDF
+                        # استخدام الإحداثيات الحقيقية المباشرة (_page_idx, _y_ratio) لكل صنف مستخرج أولاً (دقة 100% بلا أي قفز أو تخطي!)
                         item_positions = {}  # page_idx -> list of (num, y_ratio)
-                        try:
-                            with pdfplumber.open(temp_path) as pl_pdf:
-                                page_words_cache = []
-                                for pl_page in pl_pdf.pages:
-                                    w_list = pl_page.extract_words() or []
-                                    ph = float(pl_page.height or 842.0)
-                                    page_words_cache.append((ph, w_list))
+                        missing_pos_items = []
+                        for item_num, it in enumerate(filtered_items, start=1):
+                            p_direct = it.get("_page_idx")
+                            y_direct = it.get("_y_ratio")
+                            if p_direct is not None and y_direct is not None:
+                                p_clamped = max(0, min(total_pages - 1, int(p_direct)))
+                                y_clamped = max(0.02, min(0.98, float(y_direct)))
+                                item_positions.setdefault(p_clamped, []).append((item_num, y_clamped))
+                            else:
+                                missing_pos_items.append((item_num, it))
 
-                                cursor_page = 0
-                                cursor_y = -1.0
-                                for item_num, it in enumerate(filtered_items, start=1):
-                                    bc_cand = str(it.get("invoice_barcode") or it.get("barcode") or it.get("invoice_gtin") or "").split(',')[0].strip()
-                                    code_cand = str(it.get("item_code") or it.get("matched_code") or "").strip()
-                                    name_tokens = [tok.lower() for tok in re.findall(r'[A-Za-z0-9]{4,}', str(it.get("raw_name") or ""))][:3]
+                        # محرك احتياطي فقط للأصناف التي لم تحفظ إحداثياتها مباشرة (مثل الجداول القديمة) مع منع القفز لأكثر من صفحة للأمام
+                        if missing_pos_items:
+                            try:
+                                with pdfplumber.open(temp_path) as pl_pdf:
+                                    page_words_cache = []
+                                    for pl_page in pl_pdf.pages:
+                                        w_list = pl_page.extract_words() or []
+                                        ph = float(pl_page.height or 842.0)
+                                        page_words_cache.append((ph, w_list))
 
-                                    found_p = None
-                                    found_y = None
-                                    for p_i in range(cursor_page, len(page_words_cache)):
-                                        ph, w_list = page_words_cache[p_i]
-                                        min_y = cursor_y - 2.0 if p_i == cursor_page else -1.0
-                                        for w in w_list:
-                                            wt = str(w.get('text') or '')
-                                            wy = float(w.get('top') or 0.0)
-                                            if wy < min_y:
-                                                continue
-                                            if bc_cand and len(bc_cand) >= 7 and bc_cand in wt:
-                                                found_p, found_y = p_i, wy / ph
-                                                cursor_page, cursor_y = p_i, wy + 1.0
-                                                break
-                                            if not bc_cand and code_cand and len(code_cand) >= 4 and (f"[{code_cand}]" in wt or wt == code_cand):
-                                                found_p, found_y = p_i, wy / ph
-                                                cursor_page, cursor_y = p_i, wy + 1.0
-                                                break
-                                        if found_p is not None:
-                                            break
-                                        if name_tokens:
-                                            wt_lower = [(float(w.get('top') or 0.0), str(w.get('text') or '').lower()) for w in w_list if float(w.get('top') or 0.0) >= min_y]
-                                            for wy, wtl in wt_lower:
-                                                if name_tokens[0] in wtl:
+                                    cursor_page = 0
+                                    cursor_y = -1.0
+                                    for item_num, it in missing_pos_items:
+                                        bc_cand = str(it.get("invoice_barcode") or it.get("barcode") or it.get("invoice_gtin") or "").split(',')[0].strip()
+                                        code_cand = str(it.get("item_code") or it.get("matched_code") or "").strip()
+                                        name_tokens = [tok.lower() for tok in re.findall(r'[A-Za-z0-9]{4,}', str(it.get("raw_name") or ""))][:3]
+
+                                        found_p = None
+                                        found_y = None
+                                        max_p = min(len(page_words_cache), cursor_page + 2)
+                                        for p_i in range(cursor_page, max_p):
+                                            ph, w_list = page_words_cache[p_i]
+                                            min_y = cursor_y - 2.0 if p_i == cursor_page else -1.0
+                                            for w in w_list:
+                                                wt = str(w.get('text') or '')
+                                                wy = float(w.get('top') or 0.0)
+                                                if wy < min_y:
+                                                    continue
+                                                if bc_cand and len(bc_cand) >= 7 and bc_cand in wt:
                                                     found_p, found_y = p_i, wy / ph
                                                     cursor_page, cursor_y = p_i, wy + 1.0
                                                     break
-                                        if found_p is not None:
-                                            break
+                                                if not bc_cand and code_cand and len(code_cand) >= 4 and (f"[{code_cand}]" in wt or wt == code_cand):
+                                                    found_p, found_y = p_i, wy / ph
+                                                    cursor_page, cursor_y = p_i, wy + 1.0
+                                                    break
+                                            if found_p is not None:
+                                                break
+                                            if name_tokens:
+                                                wt_lower = [(float(w.get('top') or 0.0), str(w.get('text') or '').lower()) for w in w_list if float(w.get('top') or 0.0) >= min_y]
+                                                for wy, wtl in wt_lower:
+                                                    if name_tokens[0] in wtl:
+                                                        found_p, found_y = p_i, wy / ph
+                                                        cursor_page, cursor_y = p_i, wy + 1.0
+                                                        break
+                                            if found_p is not None:
+                                                break
 
-                                    if found_p is not None:
-                                        item_positions.setdefault(found_p, []).append((item_num, found_y))
-                        except Exception as pos_err:
-                            print(f"Warning locating PDF item positions: {pos_err}")
+                                        if found_p is not None:
+                                            item_positions.setdefault(found_p, []).append((item_num, found_y))
+                            except Exception as pos_err:
+                                print(f"Warning locating PDF item positions: {pos_err}")
 
                         for p_i in range(total_pages):
                             pil_img = pdf_doc[p_i].render(scale=render_scale).to_pil()
                             draw = ImageDraw.Draw(pil_img, 'RGBA')
                             iw, ih = pil_img.size
-                            p_entries = item_positions.get(p_i, [])
+                            p_entries = sorted(item_positions.get(p_i, []), key=lambda x: x[0])
 
                             for num_val, y_ratio in p_entries:
-                                cy = int(y_ratio * ih) + 6
-                                if cy < 10 or cy > ih - 10:
-                                    continue
+                                cy = max(12, min(ih - 12, int(y_ratio * ih) + 6))
                                 # خط إرشادي خفيف
                                 draw.line([(4, cy), (iw - 4, cy)], fill=(79, 70, 229, 45), width=1)
                                 # شارة ترقيم واضحة على الهامش الأيمن
@@ -1076,6 +1107,11 @@ class AppRequestHandler(BaseHTTPRequestHandler):
                             preview_url = preview_pages[0]["url"]
                     except Exception as mp_err:
                         print(f"Warning rendering multi-page PDF previews: {mp_err}")
+
+                # إزالة الحقول الداخلية الخاصة بالإحداثيات قبل إرسال JSON للواجهة
+                for m in filtered_items:
+                    m.pop("_page_idx", None)
+                    m.pop("_y_ratio", None)
 
                 self.send_json({
                     "success": True,

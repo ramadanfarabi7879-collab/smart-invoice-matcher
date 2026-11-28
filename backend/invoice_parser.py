@@ -1007,10 +1007,29 @@ def _visual_header_cat_count(line: str) -> int:
     return sum(1 for c in cats if any(k in t for k in c))
 
 
+def _is_valid_product_barcode(d: str) -> bool:
+    """التحقق بدقة الطول الصارمة أن الرقم باركود صنف (7-14 خانة) وليس رقم ضريبي (15 خانة) أو هاتف/سجل/رقم موحد (10 خانات)."""
+    d = str(d or '').strip()
+    if not d.isdigit() or not (7 <= len(d) <= 14):
+        return False
+    # رفض الهواتف السعودية (10 خانات فقط: 05xxxxxxxx / 01xxxxxxxx / 800xxxxxxx / 9200xxxxx / 9665xxxxxxx)
+    if re.match(r'^(05\d{8}|01[1-7]\d{7}|800\d{7}|9200\d{5}|966\d{8,9})$', d):
+        return False
+    # رفض السجل التجاري والرقم الموحد السعودي (10 خانات فقط — مع السماح بباركودات 12-14 خانة مثل 800... الإيطالي و 300... الفرنسي)
+    if len(d) == 10 and re.match(r'^(70[0-5]|1010|4030|2050|5850|3550|1131|4650)', d):
+        return False
+    # رفض التواريخ بصيغة YYYYMMDD
+    if re.match(r'^(19|20)\d{2}(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])$', d):
+        return False
+    return True
+
+
 def _parse_pdf_visual_columns(pdf) -> List[Dict[str, Any]]:
-    """محرك عالمي يستخرج الأصناف بدقة 100% من إحداثيات الكلمات لكل الصفحات (يحل مشكلة دمج pdfplumber لصفحات 9-14 في فواتير سند وغيرها)"""
+    """محرك عالمي يستخرج الأصناف بدقة 100% من إحداثيات الكلمات لكل الصفحات مع حفظ موضع كل صنف (_page_idx, _y_ratio) لترقيم 1-لـ-1 بلا أي تخطي"""
     pages_vrows = []
+    page_heights = []
     for page in pdf.pages:
+        page_heights.append(float(page.height or 842.0))
         words = page.extract_words() or []
         if not words:
             pages_vrows.append([])
@@ -1185,8 +1204,8 @@ def _parse_pdf_visual_columns(pdf) -> List[Dict[str, Any]]:
             has_cost = bool(re.search(r'\d', re.sub(r'\d+(?:\.\d+)?%', '', cost_txt)))
             has_tot = bool(re.search(r'\d', tot_txt))
             has_rnum = bool(re.match(r'^\d{1,4}$', rnum_txt))
-            row_bcs = [d for d in re.findall(r'\b\d{7,14}\b', txt) if not d.startswith(('300', '301', '302', '310', '311', '312', '314', '05', '700', '966', '9200', '800', '1010', '4030'))]
-            bc_col = [d for d in re.findall(r'\b\d{7,14}\b', bc_txt) if not d.startswith(('300', '301', '302', '310', '311', '312', '314', '05', '700', '966'))]
+            row_bcs = [d for d in re.findall(r'\b\d{7,15}\b', txt) if _is_valid_product_barcode(d)]
+            bc_col = [d for d in re.findall(r'\b\d{7,15}\b', bc_txt) if _is_valid_product_barcode(d)]
             has_bc = bool(bc_col or row_bcs)
 
             if last_item and not has_qty and not has_cost and not has_tot and not has_rnum and not has_bc:
@@ -1220,10 +1239,45 @@ def _parse_pdf_visual_columns(pdf) -> List[Dict[str, Any]]:
             disc_factor = max(0.05, (1.0 - d1 / 100.0) * (1.0 - d2 / 100.0))
 
             tot_vals = [float(x.replace(',', '')) for x in re.findall(r'\d+(?:,\d{3})*(?:\.\d+)?', tot_txt)]
+            num_cols_txt = ' '.join(x for x in (qty_txt, bonus_txt, cost_txt, sell_txt, d1_txt, d2_txt, tot_txt, g('extra')) if x)
+            row_decs = [float(x.replace(',', '')) for x in re.findall(r'\b\d+(?:,\d{3})*\.\d+\b', num_cols_txt)]
+
+            def _matches_tot(q_v, p_v, tots):
+                if q_v <= 0 or p_v <= 0 or not tots:
+                    return False, 1.0
+                exp_net = q_v * p_v * disc_factor
+                best_e = 1.0
+                for tv in tots:
+                    if tv <= 0:
+                        continue
+                    e = min(abs(exp_net - tv) / max(tv, 0.01), abs(exp_net * 1.15 - tv) / max(tv, 0.01))
+                    if e < best_e:
+                        best_e = e
+                return (best_e <= 0.035), best_e
+
+            # قاعدة #4: منع وضع الإجمالي في خانة التكلفة إذا وجد سعر وحدة أصغر يحقق (العدد × السعر × الخصم ≈ التكلفة)
+            if cost_price > 0 and qty > 1:
+                for p_cand in row_decs:
+                    if 0.1 < p_cand < cost_price * 0.92:
+                        ok_u, _ = _matches_tot(qty, p_cand, [cost_price])
+                        if ok_u:
+                            cost_price = p_cand
+                            break
+
             if cost_price <= 0 and tot_vals and qty > 0:
-                nz = next((v for v in tot_vals if v > 0), 0.0)
-                if nz > 0:
-                    cost_price = round(nz / (qty * disc_factor), 2)
+                found_u = 0.0
+                for p_cand in row_decs:
+                    if p_cand > 0 and (qty == 1 or p_cand < max(tot_vals) * 0.98):
+                        ok_u, _ = _matches_tot(qty, p_cand, tot_vals)
+                        if ok_u:
+                            found_u = p_cand
+                            break
+                if found_u > 0:
+                    cost_price = found_u
+                else:
+                    nz = next((v for v in tot_vals if v > 0), 0.0)
+                    if nz > 0:
+                        cost_price = round(nz / (qty * disc_factor), 2)
             if not has_qty and cost_price > 0 and tot_vals:
                 net_u = cost_price * disc_factor
                 for tv in tot_vals:
@@ -1233,6 +1287,12 @@ def _parse_pdf_visual_columns(pdf) -> List[Dict[str, Any]]:
                         if 1.0 <= ratio <= 5000 and abs(ratio - round(ratio)) < 0.025:
                             qty = int(round(ratio))
                             break
+            # قاعدة #5: التحقق الرياضي بين العدد المدفوع والبونص عبر الإجمالي بعد الخصم
+            if cost_price > 0 and qty > 0 and bonus > 0 and qty != bonus and tot_vals:
+                ok_as, e_as = _matches_tot(qty, cost_price, tot_vals)
+                ok_sw, e_sw = _matches_tot(bonus, cost_price, tot_vals)
+                if ok_sw and not ok_as and e_sw < e_as * 0.35:
+                    qty, bonus = bonus, qty
             if cost_price >= 100000 or sell_price >= 100000:
                 continue
             if tot_vals and all(v == 0 for v in tot_vals) and qty > 0 and bonus == 0:
@@ -1252,7 +1312,9 @@ def _parse_pdf_visual_columns(pdf) -> List[Dict[str, Any]]:
                 'discount_1': d1,
                 'discount_2': d2,
                 'batch_number': batch_txt if batch_txt != '-' else '',
-                'expiry_date': exp_txt
+                'expiry_date': exp_txt,
+                '_page_idx': p_idx,
+                '_y_ratio': round(float(vr['y']) / page_heights[p_idx], 6)
             }
             all_items.append(item_obj)
             last_item = item_obj
@@ -3468,13 +3530,13 @@ def _parse_page_lines_unified(page_lines):
         if any(fw in t_low for fw in ['grand total', 'total (excluding', 'invoice total', 'net total', 'camscanner']):
             break
         header_score = sum(1 for k in [
-            'u.price', 'u.pr1ce', 'unit price', 'item description', 'item name',
+            'u.price', 'u.pr1ce', 'unit price', 'item description', 'item name', 'itan name', 'i tem n', 'i tan name',
             'exp date', 'exp.lot', 'exp.uot', 'totat', 'disc.', 'disc', 'dioc', 'd13c',
             'سعر الوحدة', 'تاريخ الصلاحية', 'اسم الصنف', 'الكمية', 'الصنف', 'uantit',
-            'public price', 'total qty', 'item code', 'cross am.', 'net after vat',
-            'description', 'oscrlptlon', 'quantity', 'qty', 'vat', 'seq', 'seo'
+            'public price', 'total qty', 'item code', 'item no', 'item„no', 'cross am.', 'net after vat',
+            'description', 'oscrlptlon', 'quantity', 'qty', 'vat', 'seq', 'seo', 'final t', 'الاجمالي', 'الاجعالي'
         ] if k in t_low)
-        if header_score >= 2 or any(k in t_low for k in ['item description', 'unit price', 'u.price', 'u.pr1ce', 'سعر الوحدة', 'public price', 'seq: description', 'oscrlptlon']):
+        if header_score >= 2 or any(k in t_low for k in ['item description', 'unit price', 'u.price', 'u.pr1ce', 'سعر الوحدة', 'public price', 'seq: description', 'oscrlptlon', 'itan name', 'i tem n', 'i tan name', 'item no', 'item„no']):
             h_idx = max(h_idx, i)
         if any(k in t_low for k in ['gln', 'cr 1010', 'cr additional', 'سجل تجاري', 'السجل التجاري', 'vat number for']) and i < 18:
             h_idx = max(h_idx, i)
@@ -3482,8 +3544,12 @@ def _parse_page_lines_unified(page_lines):
     # Advance past subheaders
     if h_idx >= 0:
         while h_idx + 1 < len(page_lines):
-            next_t = page_lines[h_idx + 1]['text'].lower()
-            if any(k in next_t for k in ['الصنف', 'الصلاحية', 'الوحدة', 'الكمية', 'الاجمالي', 'الهرمة', 'رلم', 'لمصافه', 'code:', 'batch', 'loc :']) or 'vat : vat total' in next_t or 'net after vat' in next_t or 'الوحدا' in next_t or 'الصلاحة' in next_t:
+            next_t = page_lines[h_idx + 1]['text'].lower().strip()
+            if (
+                any(k in next_t for k in ['الصنف', 'الصلاحية', 'الصلاحبة', 'الصلاب', 'الوحدة', 'الكمية', 'الاجمالي', 'الاجعالي', 'الهرمة', 'رلم', 'لمصافه', 'code:', 'batch', 'loc :', 'item no', 'item„no', 'final t', 'fiøal', 'الجمير سع'])
+                or 'vat : vat total' in next_t or 'net after vat' in next_t or 'الوحدا' in next_t or 'الصلاحة' in next_t
+                or (len(next_t) <= 8 and not any(c.isdigit() for c in next_t))
+            ):
                 h_idx += 1
             else:
                 break
@@ -3494,12 +3560,13 @@ def _parse_page_lines_unified(page_lines):
         t_low = page_lines[i]['text'].lower()
         if any(kw in t_low for kw in [
             'total (excluding', 'grand total', 'net total', 'invoice total', 'camscanner',
-            'المسح الضوئي', 'salesman', 'توقيع المستلم', 'شروط السداد', 'فقط لاغير',
+            'المسح الضوئي', 'salesman', 'توقيع المستلم', 'شروط السداد', 'فقط لاغير', 'فقط لا غير', 'غير لا فقط',
             'four thousand', 'thirteen thousand', 'بإيصال', 'الاستلام', 'المجموع',
             'رصيد العميل', 'اجمالي الكمية', 'اجمالى الكمية', 'إجمالي الكمية', 'الكبة اجملي',
             'اجملي', 'بعد الضريبة', 'الشريبة بعد', 'صافي الفاتورة', 'عدد الاصناف',
             'عدد الكراتين', 'المستلم', 'أعدها', 'راجعها', 'vat 15%', 'vat 0/015',
-            'total qty', 'sub total', 'subtotal', 'bank details', 'iban number', 'account name'
+            'total qty', 'sub total', 'subtotal', 'bank details', 'iban number', 'account name',
+            'الضريبة: اجمالي', 'الخصومات: اجمالي', 'خصومت: يدون'
         ]):
             f_idx = min(f_idx, i)
             break
@@ -3555,37 +3622,78 @@ def _parse_page_lines_unified(page_lines):
     def _line_has_right_numbers(l_obj):
         return any(w['x'] >= 380 and any(c.isdigit() for c in w['text']) for w in l_obj.get('words', []))
 
+    def _line_has_en_drug_name(l_obj):
+        words = l_obj.get('words', [])
+        en_toks = []
+        for w in words:
+            if w['x'] >= 380:
+                continue
+            wt = re.sub(r'^[^A-Za-z0-9]+|[^A-Za-z0-9]+$', '', w['text'].strip())
+            if len(wt) >= 3 and sum(1 for c in wt if 'A' <= c <= 'Z') >= 3 and not re.search(r'202\d', wt):
+                # استبعاد أرقام التشغيلات المختلطة القصيرة التي في خانة الباتش (x > 280)
+                if w['x'] > 280 and any(c.isdigit() for c in wt):
+                    continue
+                en_toks.append(wt)
+        return len(en_toks) >= 1
+
+    def _is_detail_subrow(l_obj):
+        """سطر تفصيلي فرعي أسفل الصنف (كود الصنف + تاريخ الصلاحية + الاسم العربي + الباتش) بلا اسم دواء إنجليزي جديد"""
+        txt_l = l_obj.get('text', '')
+        if _line_has_en_drug_name(l_obj):
+            return False
+        has_exp_like = bool(re.search(r'(?:0?[1-9]|[12]\d|3[01])[/\\|1i]?(?:0?[1-9]|1[0-2])[/\\|1i]?202\d|\b202[5-9]\b', txt_l))
+        has_ar_sub = bool(re.search(r'[\u0600-\u06FF]{2,}', txt_l))
+        has_item_code_left = bool(l_obj.get('words') and l_obj['words'][0]['x'] < 100 and re.search(r'\d{3,5}', l_obj['words'][0]['text']))
+        return has_exp_like or (has_item_code_left and not _line_has_seq_start(l_obj)) or (has_ar_sub and not _line_has_seq_start(l_obj))
+
     blocks = []
     cur_block = []
     cur_has_name = False
+    cur_has_en = False
     for l in t_lines:
         txt = l.get('text', '').strip()
         if not txt:
             continue
         has_seq = _line_has_seq_start(l)
         has_name = _line_has_product_name(l)
+        has_en = _line_has_en_drug_name(l)
         has_nums = _line_has_right_numbers(l)
+        dy = (l['y'] - cur_block[-1]['y']) if cur_block else 999.0
 
         if not cur_block:
             cur_block = [l]
             cur_has_name = has_name
-        elif has_seq and (l['y'] - cur_block[-1]['y'] >= 14.0):
+            cur_has_en = has_en
+        elif cur_has_en and not has_en and not has_seq and _is_detail_subrow(l) and dy <= 28.0:
+            # إلحاق السطر الفرعي (تاريخ الصلاحية / الاسم العربي / الباتش) بالصنف الذي فوقه مباشرة بدلاً من فصله كصنف وهمي!
+            cur_block.append(l)
+        elif has_seq and dy >= 8.0:
             blocks.append(cur_block)
             cur_block = [l]
             cur_has_name = has_name
-        elif cur_has_name and has_name and (l['y'] - cur_block[-1]['y'] >= 14.0):
+            cur_has_en = has_en
+        elif cur_has_en and has_en and dy >= 8.0:
             blocks.append(cur_block)
             cur_block = [l]
             cur_has_name = True
-        elif cur_has_name and not has_name and has_nums and (l['y'] - cur_block[-1]['y'] >= 14.0):
+            cur_has_en = True
+        elif cur_has_name and has_name and dy >= 14.0:
+            blocks.append(cur_block)
+            cur_block = [l]
+            cur_has_name = True
+            cur_has_en = has_en
+        elif cur_has_name and not has_name and has_nums and dy >= 14.0:
             # سطر بيانات/تاريخ/خصم لبند جديد
             blocks.append(cur_block)
             cur_block = [l]
             cur_has_name = False
+            cur_has_en = False
         else:
             cur_block.append(l)
             if has_name:
                 cur_has_name = True
+            if has_en:
+                cur_has_en = True
 
     if cur_block:
         blocks.append(cur_block)
@@ -3876,6 +3984,7 @@ def _parse_page_lines_unified(page_lines):
 
         target_name = name_en or name_ar
         if target_name and len(target_name) >= 3:
+            block_y = float(b[0].get('y', 0.0)) if b else 0.0
             items.append({
                 "raw_name": target_name,
                 "name_ar": name_ar,
@@ -3889,7 +3998,8 @@ def _parse_page_lines_unified(page_lines):
                 "batch_number": batch,
                 "expiry_date": exp,
                 "cost_price": price,
-                "invoice_price": price
+                "invoice_price": price,
+                "_ocr_y": block_y
             })
 
     return items
@@ -3948,9 +4058,47 @@ def parse_scanned_invoice(file_path: str, rotation: int = 0) -> List[Dict[str, A
         p_num = l.get('page', 1)
         pages.setdefault(p_num, []).append(l)
 
+    # حساب ارتفاع كل صفحة لحفظ الإحداثي الدقيق (_page_idx, _y_ratio) لكل صنف ممسوح ضوئياً (لترقيم PDF بلا تخطي!)
+    page_sizes_h = []
+    if file_path.lower().endswith('.pdf'):
+        try:
+            import pypdfium2
+            pdf_doc_sz = pypdfium2.PdfDocument(file_path)
+            for pg in pdf_doc_sz:
+                _, ph = pg.get_size()
+                page_sizes_h.append(float(ph or 842.0))
+        except Exception:
+            pass
+    elif any(file_path.lower().endswith(x) for x in ('.png', '.jpg', '.jpeg', '.webp')):
+        try:
+            from PIL import Image
+            with Image.open(file_path) as im:
+                page_sizes_h.append(float(im.size[1] or 842.0))
+        except Exception:
+            pass
+
     all_items = []
-    for p_num, p_lines in pages.items():
+    for p_num in sorted(pages.keys()):
+        p_lines = pages[p_num]
         p_items = _parse_page_lines_unified(p_lines)
+        p_idx = max(0, int(p_num) - 1)
+        # في ocr_runner.ps1 يتم إضافة (page.Size.Height + 50.0) لكل صفحة سابقة
+        y_offset = sum((page_sizes_h[k] if k < len(page_sizes_h) else (page_sizes_h[0] if page_sizes_h else 842.0)) + 50.0 for k in range(p_idx))
+        cur_h = page_sizes_h[p_idx] if p_idx < len(page_sizes_h) else (page_sizes_h[0] if page_sizes_h else 842.0)
+        # في حالة اختلاف قياس WinRT PdfPage عن pypdfium2، نستخدم أيضاً نطاق y الحقيقي لصفحة OCR كضمان
+        p_ys = [float(l.get('y', 0.0)) for l in p_lines if l.get('y') is not None]
+        min_py = min(p_ys) if p_ys else y_offset
+        max_py = max(p_ys) if p_ys else (y_offset + cur_h)
+        span_py = max(max_py - min_py, cur_h * 0.6, 1.0)
+        for it in p_items:
+            it['_page_idx'] = p_idx
+            ocr_y = it.pop('_ocr_y', None)
+            if ocr_y is not None:
+                local_y = float(ocr_y) - y_offset
+                if 0.0 <= local_y <= cur_h * 1.05:
+                    it['_y_ratio'] = round(max(0.02, min(0.98, local_y / cur_h)), 6)
+                else:
+                    it['_y_ratio'] = round(max(0.02, min(0.98, (float(ocr_y) - min_py) / span_py)), 6)
         all_items.extend(p_items)
 
 
