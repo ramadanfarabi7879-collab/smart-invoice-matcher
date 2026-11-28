@@ -1321,9 +1321,15 @@ def parse_pdf_invoice_with_debug(file_path: str) -> tuple:
                 if items:
                     debug_report["extraction_method"] = "pdfplumber_tables"
 
-            # إذا التقط المحرك البصري للأعمدة أصنافاً أكثر (مثل فواتير سند 169 صنف مقابل 127 في extract_tables) أو لم تجد الجداول شيئاً -> اعتمده فوراً!
-            valid_table_count = sum(1 for it in items if not re.match(r'^(?:صنف\s*)?\d{1,3}\s*/\s*\d{1,3}$', str(it.get('raw_name') or '').strip()))
-            if visual_items and (len(visual_items) > valid_table_count or not items):
+            # المحرك البصري للأعمدة (visual_items) أدق وأنقى لجميع الفواتير متعددة الصفحات (سند 169/169، نكست 60/60، جوليب 15/15)
+            # نستخدمه كأساس ما لم تستخرج الجداول الهيكلية أصنافاً حقيقية أكثر بوضوح
+            valid_table_count = sum(
+                1 for it in items
+                if not re.match(r'^(?:صنف\s*)?\d{1,3}\s*/\s*\d{1,3}$', str(it.get('raw_name') or '').strip())
+                and not re.match(r'^\d{1,3}\s*/\s*\d{1,3}$', str(it.get('barcode') or '').strip())
+                and (float(it.get('cost_price') or 0) > 0 or len(str(it.get('barcode') or '')) >= 7)
+            )
+            if visual_items and len(visual_items) >= valid_table_count - 1:
                 items = visual_items
                 debug_report["extraction_method"] = "pdfplumber_visual_columns"
 
