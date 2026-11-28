@@ -118,15 +118,18 @@
     function parseFloatSafe(v) {
         if (typeof v === 'number') return isNaN(v) ? 0 : v;
         if (!v) return 0;
-        const s = String(v).replace(/,/g, '').replace(/[^\d.\-]/g, '').trim();
-        const n = parseFloat(s);
+        const m = String(v).match(/-?\d+(?:,\d{3})*(?:\.\d+)?/);
+        if (!m) return 0;
+        const n = parseFloat(m[0].replace(/,/g, ''));
         return isNaN(n) ? 0 : n;
     }
 
     function parseIntSafe(v, fallback = 0) {
         if (typeof v === 'number') return isNaN(v) ? fallback : Math.trunc(v);
         if (v === null || v === undefined || String(v).trim() === '') return fallback;
-        const n = parseFloat(String(v).replace(/,/g, '').replace(/[^\d.\-]/g, '').trim());
+        const m = String(v).match(/-?\d+(?:,\d{3})*(?:\.\d+)?/);
+        if (!m) return fallback;
+        const n = parseFloat(m[0].replace(/,/g, ''));
         return isNaN(n) ? fallback : Math.trunc(n);
     }
 
@@ -884,13 +887,19 @@
         return items;
     }
 
-    // تحويل أشكال الحروف العربية المعكوسة أو الـ Presentation Forms في ملفات PDF إلى عربي طبيعي قابل للفحص
+    // تحويل أشكال الحروف العربية المعكوسة أو المتباعدة أو الـ Presentation Forms في ملفات PDF إلى عربي طبيعي قابل للفحص
     function buildSearchableVariants(line) {
         const raw = String(line || '');
         const nfkc = raw.normalize('NFKC');
         const reversedWords = nfkc.split(/\s+/).map(w => /[\u0600-\u06FF]/.test(w) ? Array.from(w).reverse().join('') : w).reverse().join(' ');
-        const combined = (raw + ' ' + nfkc + ' ' + reversedWords).toLowerCase();
-        const normAr = normalizeArabic(nfkc) + ' ' + normalizeArabic(reversedWords);
+        // معالجة الحروف العربية المتباعدة في PDF مثل: "ي ر ا ج ت ل ا  ل ج س ل ا" -> "يراجتلا لجسلا" -> "السجل التجاري"
+        const collapsedAr = nfkc
+            .replace(/\s{2,}/g, ' | ')
+            .replace(/([\u0600-\u06FF])\s+(?=[\u0600-\u06FF](?:\s|$|\|))/g, '$1')
+            .replace(/\s*\|\s*/g, ' ');
+        const collapsedRev = collapsedAr.split(/\s+/).map(w => /[\u0600-\u06FF]/.test(w) ? Array.from(w).reverse().join('') : w).reverse().join(' ');
+        const combined = (raw + ' ' + nfkc + ' ' + reversedWords + ' ' + collapsedAr + ' ' + collapsedRev).toLowerCase();
+        const normAr = normalizeArabic(nfkc) + ' ' + normalizeArabic(reversedWords) + ' ' + normalizeArabic(collapsedAr) + ' ' + normalizeArabic(collapsedRev);
         return { combined, normAr };
     }
 
@@ -968,9 +977,11 @@
             if (combined.includes(k) || normAr.includes(k)) return true;
         }
 
-        // عناوين بريد إلكتروني أو روابط أو كود عنوان وطني سعودي مثل RIUB2482
+        // عناوين بريد إلكتروني أو روابط أو كود عنوان وطني سعودي مثل RIUB2482 أو أرقام ضريبية/سجلات تجارية سعودية
         if (/\b[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}\b/i.test(combined)) return true;
         if (/\b[A-Z]{4}\d{4}\b/.test(line) && !/\d+\.\d{2}/.test(line)) return true;
+        if (/\b(30\d|31\d)\d{12}\b/.test(line)) return true; // رقم ضريبي سعودي (15 رقم)
+        if (/\b(1010|4030|2050|5850|3550|1131|4650)\d{6}\b/.test(line) && !/\b\d+\.\d{2,3}\b/.test(line)) return true; // سجل تجاري سعودي بدون أسعار
 
         return false;
     }
@@ -1006,13 +1017,523 @@
 
         const footerStop = [
             'grand total', 'net total', 'invoice total', 'total amount', 'total payable', 'amount due', 'balance due',
-            'total before vat', 'total after vat', 'total vat', 'sub total', 'subtotal', 'amount in words',
-            'bank details', 'iban number', 'receiver signature', 'authorized signature', 'terms and conditions',
+            'total before vat', 'total after vat', 'total vat', 'total (excluding vat)', 'total taxable', 'sub total', 'subtotal', 'amount in words',
+            'bank details', 'iban number', 'receiver signature', 'authorized signature', 'terms and conditions', 'powered by',
             'الاجمالي النهاءي', 'اجمالي الفاتوره', 'صافي الفاتوره', 'المجموع الفرعي', 'اجمالي قبل الضريبه',
             'اجمالي بعد الضريبه', 'اجمالي الضريبه', 'المبلغ المستحق', 'الرصيد المستحق', 'فقط لا غير',
-            'توقيع المستلم', 'بيانات البنك', 'تفاصيل البنك', 'الحساب البنكي'
+            'توقيع المستلم', 'بيانات البنك', 'تفاصيل البنك', 'الحساب البنكي', 'مجموع الخصومات', 'مجموع ضريبه', 'اجمالي المبلغ المستحق'
         ];
         return footerStop.some(k => combined.includes(k) || normAr.includes(k));
+    }
+
+    // تصنيف دور أي عمود في ترويسة جدول أي شركة (عربي، إنجليزي، أو عربي PDF معكوس)
+    function classifyColumnRole(label) {
+        const { combined, normAr } = buildSearchableVariants(label);
+        const t = (combined + ' ' + normAr).replace(/\s+/g, ' ').trim();
+        if (!t) return null;
+
+        // 1. الخصم الثاني قبل الأول
+        if (/(discount\s*2|disc\s*2|disc2|extra\s*disc|خصم\s*2|خصم\s*اضافي|اضافي\s*%|اضافي)/.test(t)) return 'discount_2';
+        if (/(discount|disc\b|خصم|الخصم|مخصوم)/.test(t)) return 'discount_1';
+
+        // 2. البونص / المجاني
+        if (/(bonus|free|foc\b|بونص|البونص|مجاني|مجانيه|كميه البونص)/.test(t)) return 'bonus';
+
+        // 3. الضريبة (نسبة وقيمة) يجب فحصها قبل rate/price حتى لا يُصنّف "Tax Rate" كسعر وحدة!
+        if (/(tax\s*rate|vat\s*rate|vat\s*%|tax\s*%|نسبه\s*الضريبه|نسبه)/.test(t)) return 'vat_pct';
+        if (/(tax\s*amount|vat\s*amount|قيمه\s*الضريبه|اجمالي\s*الضريبه|الضريبه|\bvat\b|\btax\b)/.test(t) && !/(taxable|subtotal|before|قبل|خاضع|بدون)/.test(t)) return 'vat_amt';
+
+        // 4. سعر البيع مقابل سعر الوحدة/التكلفة
+        if (/(retail\s*price|selling\s*price|sale\s*price|sales\s*price|public\s*price|سعر\s*البيع|سعر\s*بيع|البيع)/.test(t)) return 'selling_price';
+        if (/(unit\s*price|u\.?\s*price|u\/p|cost\s*price|cost\b|\brate\b|price\b|سعر\s*الوحده|سعر\s*التكلفه|السعر|سعر)/.test(t)) return 'cost_price';
+
+        // 5. الإجماليات والقيمة الخاضعة للضريبة
+        if (/(taxable|subtotal|sub\s*total|total|amount|value|net\b|المجموع|الاجمالي|اجمالي|القيمه)/.test(t)) return 'total';
+
+        // 5. الكمية / العدد
+        if (/(quantity|quantite|qty|qnty|units|pcs|الكميه|كميه|العدد|عدد)/.test(t)) return 'qty';
+
+        // 6. الباركود / GTIN / الكود
+        if (/(gtin|جتين)/.test(t)) return 'gtin';
+        if (/(barcode|bar\s*code|ean|upc|باركود|الباركود)/.test(t)) return 'barcode';
+        if (/(item\s*code|product\s*code|sku|item\s*no|كود|الكود|رقم\s*الصنف|الرمز)/.test(t)) return 'code';
+
+        // 7. الباتش والصلاحية
+        if (/(batch|lot\b|باتش|الباتش|التشغيله|تشغيله)/.test(t)) return 'batch';
+        if (/(expiry|expire|exp\b|الصلاحيه|صلاحيه|انتهاء|تاريخ\s*الانتهاء|اكسباير)/.test(t)) return 'expiry';
+
+        // 8. اسم / وصف الصنف
+        if (/(items?\b|description|product|particulars|drug|medicine|name\b|البند|بند|الصنف|صنف|وصف\s*المنتج|المنتج|البيان|الوصف|الماده)/.test(t)) return 'name';
+
+        // 9. رقم التسلسل #
+        if (/^(#|no\.?|sr\.?|s\/n|seq|م)$/.test(t.trim()) || /\b#\b/.test(combined)) return 'row_num';
+
+        return null;
+    }
+
+    // المحرك العالمي الأول (ENGINE 1): استخراج تلقائي حسب إحداثيات X للأعمدة لأي شركة (نكست جلوبال، مسك تابلت/جوليب، أودو، ساب، سيجالة، تامر، إلخ)
+    function detectVisualHeaderAndColumns(visualRows) {
+        const maxScan = Math.min(visualRows.length, 45);
+        let anchorIdx = -1;
+
+        for (let i = 0; i < maxScan; i++) {
+            const r1 = visualRows[i];
+            if (!r1 || !r1.text) continue;
+            if (isSupplierOrMetadataLine(r1.text)) continue;
+            if (/\b\d+\.\d{2,3}\b/.test(r1.text)) continue; // لا يمكن أن يحتوي سطر الترويسة على أسعار مثل 10.00 أو 80.280
+
+            const c1 = countTableHeaderCategories(r1.text);
+            if (c1 >= 3) {
+                anchorIdx = i;
+                break;
+            }
+            if (c1 >= 1 && i + 1 < maxScan) {
+                const r2 = visualRows[i + 1];
+                if (r2 && !isSupplierOrMetadataLine(r2.text) && !/\b\d+\.\d{2,3}\b/.test(r2.text)) {
+                    const c12 = countTableHeaderCategories(r1.text + ' ' + r2.text);
+                    if (c12 >= 3) {
+                        anchorIdx = i;
+                        break;
+                    }
+                }
+            }
+        }
+
+        if (anchorIdx === -1) return null;
+
+        // توسيع نطاق الترويسة لأعلى ولأسفل لالتقاط الترويسات المكونة من عدة أسطر فوق بعضها (مثل Juleb 5 أسطر أو Next Global 3 أسطر)
+        let bandStart = anchorIdx;
+        let bandEnd = anchorIdx;
+
+        while (bandStart > 0 && (anchorIdx - bandStart) < 4) {
+            const prev = visualRows[bandStart - 1];
+            const curr = visualRows[bandStart];
+            if (!prev || isSupplierOrMetadataLine(prev.text) || /\b\d+\.\d{2,3}\b/.test(prev.text)) break;
+            if (Math.abs(prev.y - curr.y) > 26) break;
+            if (countTableHeaderCategories(prev.text) >= 1 || prev.spans.some(s => classifyColumnRole(s.str))) {
+                bandStart--;
+            } else {
+                break;
+            }
+        }
+
+        while (bandEnd + 1 < visualRows.length && (bandEnd - bandStart) < 6) {
+            const next = visualRows[bandEnd + 1];
+            const curr = visualRows[bandEnd];
+            if (!next || isSupplierOrMetadataLine(next.text) || /\b\d+\.\d{2,3}\b/.test(next.text)) break;
+            if ((next.text.match(/\b\d{7,14}\b/g) || []).some(d => isLikelyProductBarcode(d, next.text))) break;
+            if (Math.abs(curr.y - next.y) > 26) break;
+            if (countTableHeaderCategories(next.text) >= 1 || next.spans.some(s => classifyColumnRole(s.str))) {
+                bandEnd++;
+            } else {
+                break;
+            }
+        }
+
+        const headerRows = visualRows.slice(bandStart, bandEnd + 1);
+
+        // دمج الكلمات المتلاصقة أفقياً داخل نفس السطر فقط (فجوة صغيرة <= 3.5px حتى لا تلتصق أعمدة ERP الضيقة ببعضها)
+        const headerTokens = [];
+        for (const hr of headerRows) {
+            const sorted = [...hr.spans].sort((a, b) => a.x - b.x);
+            let cur = null;
+            for (const sp of sorted) {
+                if (!cur) {
+                    cur = { str: sp.str, x: sp.x, xEnd: sp.xEnd, y: hr.y };
+                } else {
+                    const gap = sp.x - cur.xEnd;
+                    if (gap <= 3.5) {
+                        cur.str += ' ' + sp.str;
+                        cur.xEnd = Math.max(cur.xEnd, sp.xEnd);
+                    } else {
+                        headerTokens.push({ ...cur, xCenter: (cur.x + cur.xEnd) / 2 });
+                        cur = { str: sp.str, x: sp.x, xEnd: sp.xEnd, y: hr.y };
+                    }
+                }
+            }
+            if (cur) headerTokens.push({ ...cur, xCenter: (cur.x + cur.xEnd) / 2 });
+        }
+
+        // تجميع الكلمات رأسياً في أعمدة فقط عند وجود تقاطع فعلي على محور X (overlap > 0) لمنع دمج أعمدة متجاورة
+        headerTokens.sort((a, b) => a.xCenter - b.xCenter);
+        const colClusters = [];
+        for (const tok of headerTokens) {
+            let bestCol = null;
+            let bestOverlap = 0;
+            for (const col of colClusters) {
+                const overlap = Math.min(col.xEnd, tok.xEnd) - Math.max(col.x, tok.x);
+                if (overlap > bestOverlap) {
+                    bestOverlap = overlap;
+                    bestCol = col;
+                }
+            }
+            if (bestCol) {
+                bestCol.tokens.push(tok);
+                bestCol.x = Math.min(bestCol.x, tok.x);
+                bestCol.xEnd = Math.max(bestCol.xEnd, tok.xEnd);
+                bestCol.xCenter = (bestCol.x + bestCol.xEnd) / 2;
+            } else {
+                colClusters.push({ x: tok.x, xEnd: tok.xEnd, xCenter: tok.xCenter, tokens: [tok] });
+            }
+        }
+
+        // ترتيب الأعمدة من اليسار لليمين وتحديد دور كل عمود
+        colClusters.sort((a, b) => a.xCenter - b.xCenter);
+        const columns = [];
+        for (const col of colClusters) {
+            // ترتيب كلمات العمود من الأعلى للأسفل
+            col.tokens.sort((a, b) => b.y - a.y || a.x - b.x);
+            const label = col.tokens.map(t => t.str).join(' ');
+            const role = classifyColumnRole(label);
+            columns.push({
+                x: col.x,
+                xEnd: col.xEnd,
+                xCenter: col.xCenter,
+                label,
+                role: role || 'unknown'
+            });
+        }
+
+        // التحقق من أننا اكتشفنا جدول أصناف حقيقي (على الأقل 3 أعمدة معروفة تشمل الاسم أو الباركود + كمية أو سعر أو إجمالي)
+        const rolesFound = new Set(columns.map(c => c.role).filter(r => r !== 'unknown'));
+        const hasIdentity = rolesFound.has('name') || rolesFound.has('barcode') || rolesFound.has('gtin') || rolesFound.has('code');
+        const hasNumbers = rolesFound.has('qty') || rolesFound.has('cost_price') || rolesFound.has('total');
+        if (rolesFound.size < 3 || !hasIdentity || !hasNumbers) {
+            return null;
+        }
+
+        // حساب الحدود الأفقية الدقيقة [leftBound, rightBound] لكل عمود باستخدام منتصف المسافة بين الأعمدة المتجاورة
+        for (let i = 0; i < columns.length; i++) {
+            columns[i].leftBound = i === 0 ? -Infinity : (columns[i - 1].xEnd + columns[i].x) / 2;
+            columns[i].rightBound = i === columns.length - 1 ? Infinity : (columns[i].xEnd + columns[i + 1].x) / 2;
+        }
+
+        return {
+            headerStartIdx: bandStart,
+            headerEndIdx: bandEnd,
+            columns
+        };
+    }
+
+    function extractItemsUsingVisualColumns(pagesVisualRows) {
+        let activeColumns = null;
+        const allItems = [];
+
+        for (let pIdx = 0; pIdx < pagesVisualRows.length; pIdx++) {
+            const vRows = pagesVisualRows[pIdx] || [];
+            if (!vRows.length) continue;
+
+            const detected = detectVisualHeaderAndColumns(vRows);
+            let startIdx = 0;
+            if (detected) {
+                activeColumns = detected.columns;
+                startIdx = detected.headerEndIdx + 1;
+            } else if (!activeColumns) {
+                continue;
+            } else {
+                // صفحة تالية بدون ترويسة مكررة: نتخطى أي سطور ترويسة علوية للمورد/الصفحة
+                startIdx = 0;
+            }
+
+            let lastItem = null;
+            let pageItemCount = 0;
+
+            for (let r = startIdx; r < vRows.length; r++) {
+                const vRow = vRows[r];
+                const rowText = vRow.text;
+                if (!rowText || rowText.length < 1) continue;
+
+                // 1. إيقاف الاستخراج عند الوصول لتذييل الإجماليات/البنك/التوقيع (بما في ذلك صفحات الملخص مثل صفحة 3 في Juleb)
+                if (isTableFooterStopLine(rowText)) {
+                    lastItem = null;
+                    break;
+                }
+
+                // 2. رفض صارم لبيانات المورد/العميل/الضريبة/السجل التجاري
+                if (isSupplierOrMetadataLine(rowText)) {
+                    lastItem = null;
+                    continue;
+                }
+
+                // 3. تجاهل أي ترويسة جدول مكررة
+                if (countTableHeaderCategories(rowText) >= 3 && !/\b\d+\.\d{2,3}\b/.test(rowText)) {
+                    lastItem = null;
+                    continue;
+                }
+
+                // توزيع كل عنصر نصي في السطر على العمود المطابق لإحداثياته الأفقية X
+                const buckets = {};
+                for (const sp of vRow.spans) {
+                    let chosenCol = activeColumns[0];
+                    let bestDist = Infinity;
+                    for (const col of activeColumns) {
+                        if (sp.xCenter >= col.leftBound && sp.xCenter <= col.rightBound) {
+                            chosenCol = col;
+                            bestDist = 0;
+                            break;
+                        }
+                        const d = Math.abs(sp.xCenter - col.xCenter);
+                        if (d < bestDist) {
+                            bestDist = d;
+                            chosenCol = col;
+                        }
+                    }
+                    const key = chosenCol.role !== 'unknown' ? chosenCol.role : 'extra';
+                    if (!buckets[key]) buckets[key] = [];
+                    buckets[key].push(sp.str);
+                }
+
+                const getColText = (role) => (buckets[role] || []).join(' ').replace(/\s+/g, ' ').trim();
+
+                const nameTxt = getColText('name');
+                const barcodeTxt = getColText('barcode');
+                const gtinTxt = getColText('gtin');
+                const codeTxt = getColText('code');
+                const qtyTxt = getColText('qty');
+                const bonusTxt = getColText('bonus');
+                const costTxt = getColText('cost_price');
+                const sellTxt = getColText('selling_price');
+                const disc1Txt = getColText('discount_1');
+                const disc2Txt = getColText('discount_2');
+                const batchTxt = getColText('batch');
+                const expTxt = getColText('expiry');
+                const totalTxt = getColText('total');
+                const rowNumTxt = getColText('row_num');
+
+                const hasQtyNum = qtyTxt && /\d/.test(qtyTxt);
+                const hasCostNum = costTxt && /\d/.test(costTxt);
+                const hasTotalNum = totalTxt && /\d/.test(totalTxt);
+                const hasRowNum = rowNumTxt && /^\d{1,4}$/.test(rowNumTxt.trim());
+                const rowBarcodes = (rowText.match(/\b\d{7,15}\b/g) || []).filter(d => isLikelyProductBarcode(d, rowText));
+                const bcFromCol = splitBarcodes(barcodeTxt).filter(d => isLikelyProductBarcode(d, rowText));
+                const gtinFromCol = splitBarcodes(gtinTxt).filter(d => isLikelyProductBarcode(d, rowText));
+                const hasAnyBarcode = bcFromCol.length > 0 || gtinFromCol.length > 0 || rowBarcodes.length > 0;
+
+                // هل هذا السطر هو سطر تفاصيل فرعي (باركود / باتش / صلاحية فقط تحت الصنف السابق)؟
+                if (lastItem && !hasQtyNum && !hasCostNum && !hasTotalNum && !hasRowNum) {
+                    if (hasAnyBarcode && !nameTxt) {
+                        const bcVal = bcFromCol[0] || rowBarcodes[0] || '';
+                        const gtinVal = gtinFromCol[0] || rowBarcodes.find(x => x.length === 14) || '';
+                        if (bcVal && !lastItem.barcode) lastItem.barcode = bcVal;
+                        if (gtinVal && !lastItem.gtin) lastItem.gtin = gtinVal;
+                        const { expiry, batch } = extractDateAndBatch(rowText.replace(bcVal, ' '));
+                        if (expiry && !lastItem.expiry_date) lastItem.expiry_date = expiry;
+                        if (batch && !lastItem.batch_number) lastItem.batch_number = batch;
+                        continue;
+                    }
+                    // هل هذا السطر تكملة لاسم الصنف السابق (مثل سطور Juleb متعددة الأسطر أو Next Global)؟
+                    if (nameTxt || (!hasAnyBarcode && /[A-Za-z\u0600-\u06FF]{2,}/.test(rowText))) {
+                        const contText = (nameTxt || rowText).trim();
+                        // تجاهل سطور العربي المعكوس المكررة إذا كان الصنف له اسم إنجليزي واضح + كود (مثل Juleb)
+                        const isPureArabic = /^[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF\s0-9.,\-/]+$/.test(contText);
+                        const lastHasEnglish = /[A-Za-z]{3,}/.test(lastItem.raw_name || '');
+                        if (contText.length <= 75 && !(isPureArabic && lastHasEnglish && lastItem.item_code)) {
+                            lastItem.raw_name = (lastItem.raw_name + ' ' + contText).replace(/\s+/g, ' ').trim();
+                        }
+                        continue;
+                    }
+                }
+
+                // يجب أن يحتوي سطر الصنف الجديد على (سعر أو كمية أو إجمالي أو باركود)
+                if (!hasQtyNum && !hasCostNum && !hasTotalNum && !hasAnyBarcode) {
+                    continue;
+                }
+
+                // استخراج الكود داخل الأقواس مثل JULLYDERM [27965]
+                let cleanName = nameTxt;
+                let extractedCode = cleanNumericCode(codeTxt);
+                const bracketMatch = cleanName.match(/\[(\d{3,10})\]/);
+                if (bracketMatch) {
+                    if (!extractedCode) extractedCode = bracketMatch[1];
+                    cleanName = cleanName.replace(bracketMatch[0], ' ').replace(/\s+/g, ' ').trim();
+                }
+
+                // استخراج الباركود والـ GTIN
+                const primaryBc = bcFromCol[0] || rowBarcodes[0] || '';
+                const primaryGtin = gtinFromCol[0] || rowBarcodes.find(x => x.length === 14) || (primaryBc.length === 14 ? primaryBc : '');
+
+                if (!cleanName && !primaryBc && !primaryGtin && !extractedCode) continue;
+
+                // إخراج السعر والخصومات والكمية مع استبعاد أي نسب % من خانة السعر وحماية ضد أرقام السجل/الضريبة الضخمة
+                let qty = hasQtyNum ? parseIntSafe(qtyTxt, 1) : 1;
+                const bonus = bonusTxt ? parseIntSafe(bonusTxt, 0) : 0;
+                const cleanCostTxt = costTxt.replace(/\d+(?:\.\d+)?%/g, ' ').trim();
+                let costPrice = cleanCostTxt ? parseFloatSafe(cleanCostTxt) : 0;
+                const sellPrice = sellTxt ? parseFloatSafe(sellTxt) : 0;
+                const disc1 = disc1Txt ? parseFloatSafe(disc1Txt) : 0;
+                const disc2 = disc2Txt ? parseFloatSafe(disc2Txt) : 0;
+
+                // حساب سعر الوحدة من الإجمالي إذا لم يوجد عمود سعر
+                if (costPrice <= 0 && hasTotalNum && qty > 0) {
+                    const totVal = parseFloatSafe(totalTxt);
+                    if (totVal > 0) costPrice = Number((totVal / qty).toFixed(2));
+                }
+
+                // صمام أمان محاسبي للكمية: إذا لم تُقرأ الكمية من عمودها (أو بقيت 1 رغم أن الإجمالي مضاعف دقيق للسعر مثل 30.00 / 10.00 = 3)
+                if (!hasQtyNum && costPrice > 0 && hasTotalNum) {
+                    const totCandidates = (totalTxt.match(/\d+(?:,\d{3})*(?:\.\d+)?/g) || []).map(parseFloatSafe).filter(v => v > 0);
+                    for (const tv of totCandidates) {
+                        const rNet = tv / costPrice;
+                        const rVat = tv / (costPrice * 1.15);
+                        if (rNet >= 1.5 && rNet <= 5000 && Math.abs(rNet - Math.round(rNet)) < 0.02) {
+                            qty = Math.round(rNet);
+                            break;
+                        }
+                        if (rVat >= 1.5 && rVat <= 5000 && Math.abs(rVat - Math.round(rVat)) < 0.02) {
+                            qty = Math.round(rVat);
+                            break;
+                        }
+                    }
+                }
+
+                // رفض السطور الوهمية التي يكون فيها السعر أو الإجمالي رقم سجل تجاري أو رقم ضريبي (>= 100,000)
+                if (costPrice >= 100000 || sellPrice >= 100000) {
+                    continue;
+                }
+
+                // استخراج الباتش والصلاحية من أعمدتهما أو من نص السطر
+                let batch = batchTxt.trim();
+                let expiry = expTxt.trim();
+                if (!batch || !expiry) {
+                    const ext = extractDateAndBatch(rowText.replace(primaryBc, ' ').replace(primaryGtin, ' '));
+                    if (!expiry && ext.expiry) expiry = ext.expiry;
+                    if (!batch && ext.batch) batch = ext.batch;
+                }
+
+                const itemObj = {
+                    raw_name: cleanName || primaryBc || primaryGtin || extractedCode,
+                    item_code: extractedCode,
+                    barcode: primaryBc,
+                    gtin: primaryGtin,
+                    candidate_barcodes: rowBarcodes,
+                    quantity: qty,
+                    bonus,
+                    invoice_price: costPrice,
+                    cost_price: costPrice,
+                    selling_price: sellPrice,
+                    discount_1: disc1,
+                    discount_2: disc2,
+                    batch_number: batch,
+                    expiry_date: expiry
+                };
+
+                allItems.push(itemObj);
+                lastItem = itemObj;
+                pageItemCount++;
+            }
+        }
+
+        return allItems;
+    }
+
+    // المحرك العالمي الثاني (ENGINE 2): محلل بلوكات الفواتير متعددة الأسطر (2 أو 3 أسطر لكل صنف — مثل سيجالة، الصالحية، تمر، أركان، منصور ربيع)
+    function parseMultiLinePharmaBlocks(pagesLines) {
+        const items = [];
+        for (const lines of pagesLines) {
+            if (!lines || lines.length < 3) continue;
+            let startIdx = findTableStartIndex(lines);
+            if (startIdx === -1) startIdx = 0;
+
+            const bodyLines = [];
+            for (let i = startIdx; i < lines.length; i++) {
+                const l = String(lines[i] || '').replace(/\s+/g, ' ').trim();
+                if (!l) continue;
+                if (bodyLines.length > 0 && isTableFooterStopLine(l)) break;
+                if (isSupplierOrMetadataLine(l)) continue;
+                if (countTableHeaderCategories(l) >= 3 && !/\d+\.\d{2}/.test(l)) continue;
+                bodyLines.push(l);
+            }
+
+            // فحص هل هذه الصفحة فعلاً بنظام بلوك (سطور باركود/تاريخ مستقلة أسفل سطور الاسم والأسعار)
+            const bcDetailIndices = [];
+            for (let i = 0; i < bodyLines.length; i++) {
+                const l = bodyLines[i];
+                const bcs = (l.match(/\b\d{7,14}\b/g) || []).filter(d => isLikelyProductBarcode(d, l));
+                const letters = (l.match(/[A-Za-z\u0600-\u06FF]/g) || []).length;
+                // سطر تفاصيل باركود/GTIN/باتش/صلاحية: يحتوي باركود (أو عدة باركودات) وقليل من الحروف (ليس اسم دواء طويل)
+                if (bcs.length >= 1 && letters <= 10 && !/\b\d+\.\d{2}\b/.test(l)) {
+                    bcDetailIndices.push(i);
+                }
+            }
+
+            if (bcDetailIndices.length < 2) continue; // ليست فاتورة متعددة الأسطر من هذا النوع
+
+            let prevEnd = -1;
+            for (const bcIdx of bcDetailIndices) {
+                const blockStart = Math.max(prevEnd + 1, bcIdx - 2);
+                const blockLines = bodyLines.slice(blockStart, bcIdx + 1);
+                prevEnd = bcIdx;
+                if (!blockLines.length) continue;
+
+                const detailLine = blockLines[blockLines.length - 1];
+                const upperLines = blockLines.slice(0, -1);
+                const fullText = blockLines.join(' ');
+
+                // استخراج الباركودات والـ GTIN والكود من سطر التفاصيل
+                const allNumsDetail = detailLine.match(/\b\d{6,14}\b/g) || [];
+                const validBcs = allNumsDetail.filter(d => isLikelyProductBarcode(d, detailLine));
+                const gtin = validBcs.find(d => d.length === 14) || '';
+                const barcode = validBcs.find(d => d !== gtin) || validBcs[0] || '';
+                const shortCode = allNumsDetail.find(d => d.length >= 5 && d.length <= 8 && d !== barcode && d !== gtin) || '';
+
+                const { expiry, batch } = extractDateAndBatch(detailLine.replace(barcode, ' ').replace(gtin, ' '));
+
+                // استخراج الاسم من السطر الأول في البلوك (إزالة الأرقام والخصومات من نهايته)
+                let rawName = (upperLines[0] || '')
+                    .replace(/\b\d+(?:\.\d+)?%\b/g, ' ')
+                    .replace(/\b\d+\.\d{2,3}\b/g, ' ')
+                    .replace(/\s+\d+\s*$/g, ' ')
+                    .replace(/\s+/g, ' ').trim();
+                if (!rawName && upperLines[1]) rawName = upperLines[1];
+                if (!rawName) rawName = barcode || gtin || shortCode;
+
+                // استخراج الأسعار والكمية والبونص والخصومات من سطور البلوك العلوية
+                const upperText = upperLines.join(' ');
+                const pctVals = (upperText.match(/\d+(?:\.\d+)?%/g) || []).map(p => parseFloatSafe(p)).filter(v => v !== 15);
+                const disc1 = pctVals.find(v => v > 0 && v < 100) || 0;
+                const disc2 = pctVals.filter(v => v > 0 && v < 100)[1] || 0;
+
+                const decVals = (upperText.match(/\b\d+\.\d{2,3}\b/g) || []).map(parseFloatSafe).filter(v => v > 0);
+                // في فواتير 3 أسطر غالباً يتكرر سعر الوحدة في السطرين 1 و 2 (مثل 16.25 و 16.25 أو 75.00 و 75.00)
+                let unitPrice = 0;
+                const freq = new Map();
+                for (const v of decVals) freq.set(v, (freq.get(v) || 0) + 1);
+                for (const [v, cnt] of freq.entries()) {
+                    if (cnt >= 2) { unitPrice = v; break; }
+                }
+                if (!unitPrice && decVals.length) unitPrice = decVals[0];
+
+                // الكمية المدفوعة من السطر الثاني والبونص من السطر الأول
+                let qty = 1, bonus = 0;
+                if (upperLines.length >= 2) {
+                    const intsL1 = (upperLines[0].match(/(?:^|\s)(\d{1,4})(?=\s+\d+\.\d{2})/g) || []).map(x => parseIntSafe(x, 0)).filter(n => n > 0 && n <= 1000);
+                    const intsL2 = (upperLines[1].match(/(?:^|\s)(\d{1,4})(?=\s+\d+[\.\-]\d{2}|\s+\d{2,}\.\d)/g) || []).map(x => parseIntSafe(x, 0)).filter(n => n > 0 && n <= 5000);
+                    if (intsL2.length) qty = intsL2[intsL2.length - 1];
+                    if (intsL1.length) {
+                        const bCand = intsL1[intsL1.length - 1];
+                        if (qty > 1 && bCand < qty) bonus = bCand;
+                        else if (qty === 1) qty = bCand;
+                    }
+                }
+
+                items.push({
+                    raw_name: rawName,
+                    item_code: shortCode,
+                    barcode,
+                    gtin,
+                    candidate_barcodes: validBcs,
+                    quantity: qty,
+                    bonus,
+                    invoice_price: unitPrice,
+                    cost_price: unitPrice,
+                    discount_1: disc1,
+                    discount_2: disc2,
+                    batch_number: batch,
+                    expiry_date: expiry
+                });
+            }
+        }
+        return items;
     }
 
     // العثور على نهاية سطر عناوين جدول الأصناف في الصفحة (تجاهل كل ما فوقه من بيانات المورد!)
@@ -1060,8 +1581,8 @@
             expiry = mDate[1];
             cleaned = cleaned.replace(mDate[0], ' ');
         }
-        // Match explicit batch tokens (alphanumeric 4-12 chars with at least 1 letter and 2 digits, not a unit like 150ML/500MG)
-        const batchMatches = cleaned.match(/\b(?=[A-Z0-9\-]{4,14}\b)(?=.*\d{2})(?=.*[A-Z])[A-Z0-9\-]+\b/g) || [];
+        // Match explicit batch tokens (alphanumeric 4-14 chars where BOTH 2+ digits AND 1+ uppercase letter are inside THE SAME WORD!)
+        const batchMatches = cleaned.match(/\b(?=[A-Z0-9\-]{4,14}\b)(?=[A-Z0-9\-]*\d{2})(?=[A-Z0-9\-]*[A-Z])[A-Z0-9\-]+\b/g) || [];
         for (const bm of batchMatches) {
             if (/^\d+(ML|MG|GM|MCG|TAB|CAP|PC|PCS|G|L|OZ|MM|CM)$/i.test(bm)) continue;
             if (/^(W\/N|B&W|MEN|SPF\d+|UV\d+)$/i.test(bm)) continue;
@@ -1303,7 +1824,9 @@
         }
 
         const pagesLines = [];
+        const pagesVisualRows = [];
         let totalExtractedChars = 0;
+
         for (let pNum = 1; pNum <= pdf.numPages; pNum++) {
             const page = await pdf.getPage(pNum);
             const textContent = await page.getTextContent();
@@ -1311,10 +1834,17 @@
             for (const it of textContent.items) {
                 const str = String(it.str || '').trim();
                 if (!str) continue;
-                const tx = it.transform;
-                spans.push({ str, x: tx[4], y: tx[5] });
+                const tx = it.transform; // [scaleX, skewY, skewX, scaleY, x, y]
+                const x = tx[4];
+                const y = tx[5];
+                const w = Math.max(Number(it.width) || (str.length * 4.5), 4);
+                spans.push({ str, x, xEnd: x + w, xCenter: x + w / 2, y, w });
             }
-            if (!spans.length) { pagesLines.push([]); continue; }
+            if (!spans.length) {
+                pagesLines.push([]);
+                pagesVisualRows.push([]);
+                continue;
+            }
 
             spans.sort((a, b) => b.y - a.y || a.x - b.x);
             const rows = [];
@@ -1330,21 +1860,38 @@
                 if (!placed) rows.push({ y: sp.y, spans: [sp] });
             }
             const pLines = [];
+            const vRows = [];
             for (const row of rows) {
                 row.spans.sort((a, b) => a.x - b.x);
                 const joined = row.spans.map(s => s.str).join(' ');
                 pLines.push(joined);
+                vRows.push({ y: row.y, spans: row.spans, text: joined });
                 totalExtractedChars += joined.length;
             }
             pagesLines.push(pLines);
+            pagesVisualRows.push(vRows);
         }
 
-        let items = parseInvoicePages(pagesLines);
+        // المحرك الشامل متعدد المراحل (يعمل على أي شركة وأي تصميم فاتورة!):
+        // 1. محرك الأعمدة البصرية بإحداثيات X (الأدق لجميع فواتير PDF الرقمية مثل Next Global و Juleb و Odoo و SAP وغيرها)
+        let items = extractItemsUsingVisualColumns(pagesVisualRows);
 
-        // If PDF is scanned (image-only, very little extracted text), run browser OCR via Tesseract.js!
+        // 2. محرك بلوكات الأصناف متعددة الأسطر (2-3 أسطر لكل صنف)
+        if (items.length === 0) {
+            items = parseMultiLinePharmaBlocks(pagesLines);
+        }
+
+        // 3. المحرك النصي الذكي الاحتياطي
+        if (items.length === 0) {
+            items = parseInvoicePages(pagesLines);
+        }
+
+        // 4. إذا كان ملف PDF مصوّراً (سكان بدون طبقة نصية)، نشغّل القراءة الضوئية OCR مع إحداثيات الكلمات!
         if (items.length === 0 && totalExtractedChars < 40) {
-            const ocrPages = await runBrowserOcrOnPdf(pdf);
-            items = parseInvoicePages(ocrPages);
+            const ocrRes = await runBrowserOcrOnPdf(pdf);
+            items = extractItemsUsingVisualColumns(ocrRes.pagesVisualRows);
+            if (items.length === 0) items = parseMultiLinePharmaBlocks(ocrRes.pagesLines);
+            if (items.length === 0) items = parseInvoicePages(ocrRes.pagesLines);
         }
 
         return { items, previewUrl: previewDataUrl };
@@ -1362,9 +1909,50 @@
         return window.Tesseract;
     }
 
+    function tesseractDataToVisualRows(data) {
+        const words = (data && Array.isArray(data.words)) ? data.words : [];
+        if (!words.length) {
+            const lines = (data && data.text) ? data.text.split(/\r?\n/) : [];
+            return { lines, vRows: [] };
+        }
+        // في OCR، المحور Y يزيد لأسفل (عكس PDF) — نعكس إشارة Y ليتطابق مع محرك الأعمدة البصرية!
+        const spans = [];
+        for (const w of words) {
+            const str = String(w.text || '').trim();
+            if (!str || !w.bbox) continue;
+            const x = w.bbox.x0;
+            const xEnd = w.bbox.x1;
+            const y = -((w.bbox.y0 + w.bbox.y1) / 2);
+            spans.push({ str, x, xEnd, xCenter: (x + xEnd) / 2, y, w: Math.max(4, xEnd - x) });
+        }
+        spans.sort((a, b) => b.y - a.y || a.x - b.x);
+        const rows = [];
+        for (const sp of spans) {
+            let placed = false;
+            for (const row of rows) {
+                if (Math.abs(row.y - sp.y) <= 10) {
+                    row.spans.push(sp);
+                    placed = true;
+                    break;
+                }
+            }
+            if (!placed) rows.push({ y: sp.y, spans: [sp] });
+        }
+        const vRows = [];
+        const lines = [];
+        for (const row of rows) {
+            row.spans.sort((a, b) => a.x - b.x);
+            const txt = row.spans.map(s => s.str).join(' ');
+            vRows.push({ y: row.y, spans: row.spans, text: txt });
+            lines.push(txt);
+        }
+        return { lines, vRows };
+    }
+
     async function runBrowserOcrOnPdf(pdf) {
         const Tesseract = await ensureTesseract();
-        const pages = [];
+        const pagesLines = [];
+        const pagesVisualRows = [];
         const maxPages = Math.min(pdf.numPages, 5);
         for (let p = 1; p <= maxPages; p++) {
             const page = await pdf.getPage(p);
@@ -1374,17 +1962,21 @@
             canvas.height = vp.height;
             await page.render({ canvasContext: canvas.getContext('2d'), viewport: vp }).promise;
             const { data } = await Tesseract.recognize(canvas, 'eng+ara');
-            pages.push((data && data.text) ? data.text.split(/\r?\n/) : []);
+            const parsed = tesseractDataToVisualRows(data);
+            pagesLines.push(parsed.lines);
+            pagesVisualRows.push(parsed.vRows);
         }
-        return pages;
+        return { pagesLines, pagesVisualRows };
     }
 
     async function parseImageInvoiceFile(file) {
         const previewUrl = URL.createObjectURL(file);
         const Tesseract = await ensureTesseract();
         const { data } = await Tesseract.recognize(file, 'eng+ara');
-        const lines = (data && data.text) ? data.text.split(/\r?\n/) : [];
-        const items = parseInvoiceTextLines(lines);
+        const parsed = tesseractDataToVisualRows(data);
+        let items = extractItemsUsingVisualColumns([parsed.vRows]);
+        if (items.length === 0) items = parseMultiLinePharmaBlocks([parsed.lines]);
+        if (items.length === 0) items = parseInvoicePages([parsed.lines]);
         return { items, previewUrl };
     }
 
