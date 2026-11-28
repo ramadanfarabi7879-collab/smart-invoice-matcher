@@ -739,14 +739,47 @@
     }
 
     function detectHeaderRowIndex(rows) {
-        const allKw = [...NAME_KW, ...BARCODE_KW, ...CODE_KW, ...PRICE_KW, ...QTY_KW];
-        let bestIdx = 0, bestHits = 0;
-        for (let r = 0; r < Math.min(rows.length, 15); r++) {
+        const headerCategories = [
+            NAME_KW, NAME_AR_KW, NAME_EN_KW,
+            BARCODE_KW, GTIN_KW, CODE_KW,
+            QTY_KW, BONUS_KW, PRICE_KW, SELLING_KW,
+            DISC1_KW, BATCH_KW, EXPIRY_KW
+        ];
+        const supplierMetaRe = /(supplier\s*name|vendor\s*name|customer\s*name|client\s*name|bill\s*to|ship\s*to|tax\s*invoice|vat\s*no|cr\s*no|invoice\s*date|invoice\s*no|اسم\s*المورد|اسم\s*العميل|فاتورة\s*ضريبية|الرقم\s*الضريبي|سجل\s*تجاري|تاريخ\s*الفاتورة|رقم\s*الفاتورة)/i;
+
+        let bestIdx = 0;
+        let bestScore = -1;
+        for (let r = 0; r < Math.min(rows.length, 30); r++) {
             const row = rows[r] || [];
-            const txt = row.map(x => String(x || '').toLowerCase()).join(' | ');
-            let hits = 0;
-            for (const k of allKw) if (txt.includes(k)) hits++;
-            if (hits > bestHits) { bestHits = hits; bestIdx = r; }
+            const nonEmptyCells = row.map(x => String(x || '').trim()).filter(Boolean);
+            if (nonEmptyCells.length < 2) continue;
+            const joined = nonEmptyCells.join(' | ').toLowerCase();
+            if (supplierMetaRe.test(joined) && nonEmptyCells.length <= 4) continue;
+
+            // Count how many DISTINCT column cells match table header categories
+            let matchedCats = 0;
+            let matchedCells = 0;
+            for (const cell of nonEmptyCells) {
+                const cl = cell.toLowerCase();
+                if (cl.length > 45) continue; // Header labels are concise, not full addresses/company headers
+                let cellHit = false;
+                for (const cat of headerCategories) {
+                    if (cat.some(k => cl === k || cl.includes(k))) {
+                        matchedCats++;
+                        cellHit = true;
+                        break;
+                    }
+                }
+                if (cellHit) matchedCells++;
+            }
+
+            if (matchedCells >= 2) {
+                const score = matchedCells * 10 + matchedCats;
+                if (score > bestScore) {
+                    bestScore = score;
+                    bestIdx = r;
+                }
+            }
         }
         return bestIdx;
     }
@@ -800,10 +833,15 @@
         if (cExp !== -1) used.add(cExp);
 
         const items = [];
-        const skipRe = /^(total|grand total|net total|sub\s*total|الإجمالي|الاجمالي|المجموع|صافي|ضريبة)/i;
+        const skipRe = /^(total|grand total|net total|sub\s*total|vat|tax|الإجمالي|الاجمالي|المجموع|صافي|ضريبة|الضريبة|المستحق)/i;
 
         for (let r = hIdx + 1; r < rows.length; r++) {
             const row = rows[r] || [];
+            const rowJoined = row.map(x => String(x ?? '').trim()).filter(Boolean).join(' ');
+            if (!rowJoined) continue;
+            if (items.length > 0 && isTableFooterStopLine(rowJoined)) break;
+            if (isSupplierOrMetadataLine(rowJoined)) continue;
+
             const rawName = String((cName !== -1 ? row[cName] : (cNameEn !== -1 ? row[cNameEn] : (cNameAr !== -1 ? row[cNameAr] : ''))) ?? '').trim();
             const gtin = cGtin !== -1 ? String(row[cGtin] ?? '').trim() : '';
             const barcode = cBarcode !== -1 ? String(row[cBarcode] ?? '').trim() : '';
@@ -821,7 +859,6 @@
             const batch = cBatch !== -1 ? String(row[cBatch] ?? '').trim() : '';
             let exp = cExp !== -1 ? row[cExp] : '';
             if (typeof exp === 'number' && exp > 25000 && exp < 70000) {
-                // Excel serial date
                 const dt = new Date(Math.round((exp - 25569) * 86400 * 1000));
                 exp = `${String(dt.getUTCDate()).padStart(2, '0')}/${String(dt.getUTCMonth() + 1).padStart(2, '0')}/${dt.getUTCFullYear()}`;
             } else {
@@ -847,26 +884,170 @@
         return items;
     }
 
-    function isLikelyProductBarcode(digits) {
+    // تحويل أشكال الحروف العربية المعكوسة أو الـ Presentation Forms في ملفات PDF إلى عربي طبيعي قابل للفحص
+    function buildSearchableVariants(line) {
+        const raw = String(line || '');
+        const nfkc = raw.normalize('NFKC');
+        const reversedWords = nfkc.split(/\s+/).map(w => /[\u0600-\u06FF]/.test(w) ? Array.from(w).reverse().join('') : w).reverse().join(' ');
+        const combined = (raw + ' ' + nfkc + ' ' + reversedWords).toLowerCase();
+        const normAr = normalizeArabic(nfkc) + ' ' + normalizeArabic(reversedWords);
+        return { combined, normAr };
+    }
+
+    function isKnownCatalogBarcode(digits) {
+        if (!digits) return false;
+        for (const v of getBarcodeVariants(digits)) {
+            if (state.byBarcode.has(v) || state.byGtin.has(v) || state.byCode.has(v)) return true;
+        }
+        return false;
+    }
+
+    function isLikelyProductBarcode(digits, lineContext = '') {
         if (!digits || digits.length < 7 || digits.length > 14) return false;
-        // Skip Saudi VAT numbers (15 digits or 300/310/311/314...00003) & Saudi phone/CR numbers
+        // إذا كان الباركود موجوداً فعلياً في قاعدة الـ 30,308 صنف فهو 100% باركود صنف حقيقي
+        if (isKnownCatalogBarcode(digits)) return true;
+
+        // استبعاد الأرقام الضريبية (15 رقم أو تبدأ بـ 300/301/302/310/311/312/314)، والرقم الموحد (700)، والهواتف، والسجلات التجارية
         if (digits.length === 15) return false;
         if (/^(300|301|302|310|311|312|314)\d{9,}$/.test(digits)) return false;
         if (/^05\d{8}$/.test(digits) || /^966\d{8,}$/.test(digits) || /^01[1-7]\d{7}$/.test(digits)) return false;
-        if (/^700\d{7}$/.test(digits)) return false; // Saudi unified national number
+        if (/^(9200\d{5}|800\d{7})$/.test(digits)) return false;
+        if (/^700\d{7}$/.test(digits)) return false; // الرقم الوطني الموحد السعودي
+        if (/^(1010|4030|2050|5850|3550|1131|4650)\d{6}$/.test(digits)) return false; // أرقام السجل التجاري السعودي
+        if (/^(19|20)\d{2}(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])$/.test(digits)) return false; // تواريخ YYYYMMDD
+
+        // استبعاد الرقم إذا كان ملاصقاً لكلمة ضريبي / سجل / هاتف / فاتورة / GLN / IBAN
+        if (lineContext) {
+            const { combined, normAr } = buildSearchableVariants(lineContext);
+            const nearMetaRe = /(vat|tax\s*no|trn|c\.?r\.?\s*(no|#|:)?|gln|iban|swift|tel\.?|phone|mob|mobile|fax|inv\.?\s*(no|#)|invoice\s*(no|#)|p\.?o\.?\s*(no|#)|order\s*(no|#)|account\s*(no|#)|ضريب|سجل\s*تجار|رقم\s*موحد|هاتف|جوال|فاكس|تلفون|تليفون|ايبان|حساب\s*بنك|رقم\s*الفاتور)/i;
+            if (nearMetaRe.test(combined) || nearMetaRe.test(normAr)) return false;
+        }
         return true;
     }
 
-    function isHeaderOrNoiseLine(line) {
-        const l = line.toLowerCase();
-        const noise = [
-            'tax invoice', 'فاتورة ضريبية', 'customer po', 'salesman', 'مندوب',
-            'signature', 'توقيع المستلم', 'camscanner', 'grand total', 'net total', 'invoice total',
-            'terms of payment', 'سجل تجاري', 'bank details', 'iban number', 'account name',
-            'next global trade', 'الرقم الضريبي', 'إجمالي الرصيد', 'رصيد مستحق', 'امر شراء',
-            'شروط السداد', 'تاريخ السداد', 'page ', 'صفحة '
+    // قاعدة ثابتة: رفض أي سطر يخص بيانات المورد أو العميل أو الترويسة العلوية أو التذييل أو البنك
+    function isSupplierOrMetadataLine(line) {
+        if (!line) return true;
+        const { combined, normAr } = buildSearchableVariants(line);
+
+        // لو السطر يحتوي على باركود مسجل فعلياً في قاعدة الـ 30,308 صنف -> لا تحذفه أبداً (حماية للأصناف الحقيقية)
+        const dTokens = String(line).match(/\b\d{7,14}\b/g) || [];
+        if (dTokens.some(isKnownCatalogBarcode)) return false;
+
+        const metaKeywords = [
+            // ترويسة الفاتورة والمورد والعميل (إنجليزي)
+            'tax invoice', 'simplified tax', 'vat invoice', 'credit note', 'debit note',
+            'supplier', 'vendor', 'customer', 'client', 'bill to', 'billed to', 'ship to', 'sold to',
+            'next global trade', 'trade company', 'trading company', 'medical company', 'pharma co',
+            'co. ltd', 'ltd.', 'l.l.c', 'est.', 'establishment', 'pharmacy', 'drug store', 'warehouse',
+            'vat no', 'vat number', 'vat id', 'vat reg', 'tax no', 'tax id', 'tax number', 'trn',
+            'c.r.', 'c.r:', 'cr no', 'cr:', 'cr.', 'commercial reg', 'unified no', 'gln',
+            'invoice no', 'invoice #', 'invoice number', 'inv no', 'inv #', 'invoice date', 'inv date',
+            'due date', 'payment date', 'payment terms', 'terms of payment', 'delivery note', 'customer po',
+            'p.o. no', 'po no', 'po number', 'order no', 'salesman', 'sales rep', 'created by', 'printed by',
+            'address', 'p.o. box', 'po box', 'postal code', 'zip code', 'building no', 'district', 'street',
+            'riyadh', 'jeddah', 'dammam', 'makkah', 'madinah', 'khobar', 'saudi arabia', 'kingdom of saudi', 'ksa',
+            'tel.', 'tel:', 'phone', 'mobile', 'mob:', 'fax', 'email', 'e-mail', 'www.', 'http://', 'https://',
+            'bank details', 'bank name', 'iban', 'swift', 'account name', 'account no', 'beneficiary',
+            'signature', 'received by', 'approved by', 'stamp', 'camscanner', 'original', 'orqinial',
+            'page ', 'of pages',
+            // ترويسة الفاتورة والمورد والعميل (عربي مطبّع)
+            'فاتوره ضريبيه', 'فاتوره مبسطه', 'فاتوره مبيعات', 'اشعار داين', 'اشعار مدين',
+            'بيانات المورد', 'اسم المورد', 'المورد:', 'بيانات العميل', 'اسم العميل', 'العميل:', 'فاتوره الي', 'الي:',
+            'الرقم الضريبي', 'رقم ضريبي', 'سجل تجاري', 'السجل التجاري', 'رقم موحد', 'الرقم الموحد',
+            'رقم الفاتوره', 'تاريخ الفاتوره', 'تاريخ الاستحقاق', 'امر شراء', 'رقم الطلب', 'شروط السداد', 'تاريخ السداد', 'طريقه الدفع',
+            'مندوب المبيعات', 'المندوب', 'الباءع', 'المستخدم', 'توقيع المستلم', 'توقيع', 'الختم', 'المستلم',
+            'تفاصيل البنك', 'بيانات البنك', 'الحساب البنكي', 'ايبان', 'رقم الحساب', 'مصرف الراجحي', 'البنك الاهلي',
+            'شركه صيدليه', 'شركه نيكست', 'نيكست غلوبال', 'شركه تجاره', 'مستودع ادويه', 'مؤسسه',
+            'العنوان', 'الحي', 'الشارع', 'الرياض', 'جده', 'الدمام', 'مكه', 'المدينه', 'المملكه العربيه السعوديه',
+            'هاتف', 'جوال', 'فاكس', 'تليفون', 'تلفون', 'ص.ب', 'الرمز البريدي', 'صفحه ',
+            'اجمالي الرصيد', 'الرصيد المستحق', 'المبلغ المستحق', 'فقط لا غير', 'ريال سعودي فقط'
         ];
-        return noise.some(k => l.includes(k));
+
+        for (const k of metaKeywords) {
+            if (combined.includes(k) || normAr.includes(k)) return true;
+        }
+
+        // عناوين بريد إلكتروني أو روابط أو كود عنوان وطني سعودي مثل RIUB2482
+        if (/\b[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}\b/i.test(combined)) return true;
+        if (/\b[A-Z]{4}\d{4}\b/.test(line) && !/\d+\.\d{2}/.test(line)) return true;
+
+        return false;
+    }
+
+    // اكتشاف سطر عناوين جدول الأصناف (الحد الفاصل بين بيانات المورد العلوية وجدول الأصناف)
+    function countTableHeaderCategories(line) {
+        if (!line) return 0;
+        const { combined, normAr } = buildSearchableVariants(line);
+        const text = combined + ' ' + normAr;
+
+        const categories = [
+            ['البند', 'الصنف', 'اسم الصنف', 'البيان', 'الوصف', 'المنتج', 'الماده', 'description', 'item name', 'item desc', 'product', 'particulars', 'drug', 'medicine', 'item'],
+            ['الكميه', 'العدد', 'الوحد', 'qty', 'quantity', 'quantite', 'units', 'pcs', 'qnty'],
+            ['السعر', 'سعر', 'التكلفه', 'price', 'unit price', 'rate', 'cost', 'u.price', 'u/p'],
+            ['باركود', 'كود', 'رقم الصنف', 'الرمز', 'barcode', 'gtin', 'code', 'sku', 'item no'],
+            ['باتش', 'التشغيله', 'الصلاحيه', 'انتهاء', 'بونص', 'مجاني', 'خصم', 'المجموع', 'الضريبه', 'الاجمالي', 'batch', 'lot', 'exp', 'expiry', 'bonus', 'free', 'foc', 'disc', 'discount', 'vat', 'tax', 'total', 'amount', 'net']
+        ];
+
+        let count = 0;
+        for (const cat of categories) {
+            if (cat.some(k => text.includes(k))) count++;
+        }
+        return count;
+    }
+
+    // اكتشاف بداية تذييل الفاتورة (الإجماليات النهائية / البنك / التوقيع) لإيقاف الاستخراج بعد انتهاء جدول الأصناف
+    function isTableFooterStopLine(line) {
+        if (!line) return false;
+        const { combined, normAr } = buildSearchableVariants(line);
+        // لو السطر فيه باركود صنف حقيقي -> ليس تذييلاً
+        const dTokens = String(line).match(/\b\d{7,14}\b/g) || [];
+        if (dTokens.some(isKnownCatalogBarcode)) return false;
+
+        const footerStop = [
+            'grand total', 'net total', 'invoice total', 'total amount', 'total payable', 'amount due', 'balance due',
+            'total before vat', 'total after vat', 'total vat', 'sub total', 'subtotal', 'amount in words',
+            'bank details', 'iban number', 'receiver signature', 'authorized signature', 'terms and conditions',
+            'الاجمالي النهاءي', 'اجمالي الفاتوره', 'صافي الفاتوره', 'المجموع الفرعي', 'اجمالي قبل الضريبه',
+            'اجمالي بعد الضريبه', 'اجمالي الضريبه', 'المبلغ المستحق', 'الرصيد المستحق', 'فقط لا غير',
+            'توقيع المستلم', 'بيانات البنك', 'تفاصيل البنك', 'الحساب البنكي'
+        ];
+        return footerStop.some(k => combined.includes(k) || normAr.includes(k));
+    }
+
+    // العثور على نهاية سطر عناوين جدول الأصناف في الصفحة (تجاهل كل ما فوقه من بيانات المورد!)
+    function findTableStartIndex(lines) {
+        for (let i = 0; i < Math.min(lines.length, 40); i++) {
+            const l1 = String(lines[i] || '').trim();
+            const l2 = String(lines[i + 1] || '').trim();
+            const l3 = String(lines[i + 2] || '').trim();
+
+            // لا نعتبر سطر بيانات مورد/ضريبة/تاريخ عنواناً للجدول
+            if (isSupplierOrMetadataLine(l1)) continue;
+
+            const c1 = countTableHeaderCategories(l1);
+            if (c1 >= 3) {
+                // تخطي سطر تكملة الترويسة إن وجد (مثل "الضريبة الضريبة الضريبة" تحت عناوين نكست جلوبال)
+                let endIdx = i + 1;
+                if (endIdx < lines.length && countTableHeaderCategories(l2) >= 1 && !/\d+\.\d{2}/.test(l2) && !(l2.match(/\b\d{7,14}\b/) || []).some(d => isLikelyProductBarcode(d, l2))) {
+                    endIdx++;
+                }
+                return endIdx;
+            }
+
+            // ترويسات ملفوفة على سطرين (مثل نكست جلوبال: سطر 1 "المجموع قبل نسبة قيمة المجموع مع" + سطر 2 "الكمية السعر باركود البند")
+            if (c1 >= 1 && !isSupplierOrMetadataLine(l2)) {
+                const c12 = countTableHeaderCategories(l1 + ' ' + l2);
+                if (c12 >= 3 && !/\d+\.\d{2}/.test(l1) && !/\d+\.\d{2}/.test(l2)) {
+                    let endIdx = i + 2;
+                    if (endIdx < lines.length && countTableHeaderCategories(l3) >= 1 && !/\d+\.\d{2}/.test(l3) && !(l3.match(/\b\d{7,14}\b/) || []).some(d => isLikelyProductBarcode(d, l3))) {
+                        endIdx++;
+                    }
+                    return endIdx;
+                }
+            }
+        }
+        return -1;
     }
 
     function extractDateAndBatch(text) {
@@ -890,170 +1071,213 @@
         return { expiry, batch };
     }
 
-    function parseInvoiceTextLines(lines) {
-        const items = [];
-        let lastItem = null;
+    function parseInvoicePages(pagesLines) {
+        const allItems = [];
+        let foundTableOnPrevPage = false;
 
-        for (let i = 0; i < lines.length; i++) {
-            const line = String(lines[i] || '').replace(/\s+/g, ' ').trim();
-            if (!line || line.length < 2) continue;
+        for (let pIdx = 0; pIdx < pagesLines.length; pIdx++) {
+            const lines = pagesLines[pIdx] || [];
+            if (!lines.length) continue;
 
-            // Detect barcode on this line (7 to 14 digits)
-            const allDigitTokens = line.match(/\b\d{7,15}\b/g) || [];
-            const validBarcodes = allDigitTokens.filter(isLikelyProductBarcode);
-
-            // Check if line is a continuation of the previous item's product name
-            if (validBarcodes.length === 0) {
-                const hasMoney = /\d+\.\d{2}/.test(line);
-                if (lastItem && !hasMoney && !isHeaderOrNoiseLine(line) && /[A-Za-z\u0600-\u06FF]{2,}/.test(line) && line.length <= 65 && !/^\d+(\s+\d+)*$/.test(line)) {
-                    // Don't append table headers
-                    if (!/(barcode|qty|price|total|vat|باركود|الكمية|السعر|المجموع|الضريبة|البند|ﺔﯿﻤﻜﻟا|دﻮﻛرﺎﺑ)/i.test(line)) {
-                        lastItem.raw_name = (lastItem.raw_name + ' ' + line).trim();
-                    }
-                    continue;
-                }
+            // القاعدة الثابتة: ابحث عن رأس جدول الأصناف وتجاهل كل بيانات المورد التي فوقه تماماً!
+            let startIdx = findTableStartIndex(lines);
+            const hasExplicitHeader = startIdx !== -1;
+            if (hasExplicitHeader) {
+                foundTableOnPrevPage = true;
+            } else {
+                startIdx = 0;
             }
 
-            if (validBarcodes.length > 0) {
-                const bc = validBarcodes[0];
-                const bcIdx = line.indexOf(bc);
-                const beforeBc = line.slice(0, bcIdx).trim();
-                const afterBc = line.slice(bcIdx + bc.length).trim();
+            let lastItem = null;
+            let pageItemsCount = 0;
 
-                // Determine which side is numbers and which side is product name
-                const beforeLetters = (beforeBc.match(/[A-Za-z\u0600-\u06FF]/g) || []).length;
-                const afterLetters = (afterBc.match(/[A-Za-z\u0600-\u06FF]/g) || []).length;
+            for (let i = startIdx; i < lines.length; i++) {
+                const line = String(lines[i] || '').replace(/\s+/g, ' ').trim();
+                if (!line || line.length < 2) continue;
 
-                let namePart = afterLetters >= beforeLetters ? afterBc : beforeBc;
-                let numPart = afterLetters >= beforeLetters ? beforeBc : afterBc;
+                // 1. إيقاف الاستخراج فور الوصول لتذييل الإجماليات / البنك / التوقيع بعد انتهاء الأصناف
+                if ((pageItemsCount > 0 || allItems.length > 0) && isTableFooterStopLine(line)) {
+                    lastItem = null;
+                    break;
+                }
 
-                // Clean trailing/leading numeric columns from namePart if needed
-                let rawName = namePart.replace(/\b\d+\.\d{2}\b/g, ' ').replace(/\b15%\b/g, ' ').replace(/\s+/g, ' ').trim();
-                if (!rawName) rawName = bc;
+                // 2. رفض صارم لأي سطر بيانات مورد / عميل / ضريبة / عنوان / هاتف (حتى قبل فحص الباركود!)
+                if (isSupplierOrMetadataLine(line)) {
+                    lastItem = null;
+                    continue;
+                }
 
-                // Extract numbers from numPart (and any numbers in full line except barcode)
-                const numTokens = (numPart.match(/\d+(?:,\d{3})*(?:\.\d+)?%?/g) || []);
-                let qty = 1, bonus = 0, unitPrice = 0, disc1 = 0, disc2 = 0;
+                // 3. تجاهل سطور تكرار عناوين الجدول
+                if (countTableHeaderCategories(line) >= 3 && !/\d+\.\d{2}/.test(line)) {
+                    lastItem = null;
+                    continue;
+                }
 
-                // Pattern A: Next Global RTL format: [total_with_vat] [vat_amt] [15%] [subtotal] [qty] [unit_price]
-                const rawNonPct = numTokens.filter(t => !t.endsWith('%'));
-                const parsedNums = rawNonPct.map(t => ({
-                    raw: t,
-                    val: parseFloatSafe(t),
-                    hasDecimal: t.includes('.')
-                }));
-                const cleanNums = parsedNums.map(x => x.val);
-                const pctTokens = numTokens.filter(t => t.endsWith('%')).map(t => parseFloatSafe(t));
+                // Detect barcode on this line (7 to 14 digits)
+                const allDigitTokens = line.match(/\b\d{7,15}\b/g) || [];
+                const validBarcodes = allDigitTokens.filter(d => isLikelyProductBarcode(d, line));
 
-                if (parsedNums.length >= 4 && pctTokens.includes(15)) {
-                    // Try matching subtotal ≈ qty * unit_price (preferring integer token WITHOUT decimal as qty, and token WITH decimal as unit_price!)
-                    let bestTriple = null;
-                    let bestRank = -1;
-                    for (let a = 0; a < parsedNums.length; a++) {
-                        for (let b = 0; b < parsedNums.length; b++) {
-                            if (b === a) continue;
-                            for (let c = 0; c < parsedNums.length; c++) {
-                                if (c === a || c === b) continue;
-                                const qObj = parsedNums[b];
-                                const pObj = parsedNums[c];
-                                const subObj = parsedNums[a];
-                                if (Number.isInteger(qObj.val) && qObj.val >= 1 && qObj.val <= 10000 && pObj.val > 0 && subObj.val > 0) {
-                                    if (Math.abs(qObj.val * pObj.val - subObj.val) <= Math.max(0.05, subObj.val * 0.01)) {
-                                        let rank = 0;
-                                        if (!qObj.hasDecimal) rank += 10;     // Qty is almost always written without ".00" (e.g. "3", "6")
-                                        if (pObj.hasDecimal) rank += 8;       // Unit price is written with ".00" (e.g. "10.00")
-                                        if (subObj.hasDecimal) rank += 4;     // Subtotal has decimals (e.g. "30.00")
-                                        if (b < c) rank += 2;                 // In RTL Next Global, qty appears to the left of unit price
-                                        if (rank > bestRank) {
-                                            bestRank = rank;
-                                            bestTriple = { qty: qObj.val, unitPrice: pObj.val };
+                // Check if line is a continuation of the previous item's product name
+                if (validBarcodes.length === 0) {
+                    const hasMoney = /\d+\.\d{2}/.test(line);
+                    if (lastItem && !hasMoney && /[A-Za-z\u0600-\u06FF]{2,}/.test(line) && line.length <= 65 && !/^\d+(\s+\d+)*$/.test(line)) {
+                        if (countTableHeaderCategories(line) < 2) {
+                            lastItem.raw_name = (lastItem.raw_name + ' ' + line).trim();
+                        }
+                        continue;
+                    }
+                }
+
+                if (validBarcodes.length > 0) {
+                    const bc = validBarcodes[0];
+                    const isKnownInCatalog = isKnownCatalogBarcode(bc);
+                    const bcIdx = line.indexOf(bc);
+                    const beforeBc = line.slice(0, bcIdx).trim();
+                    const afterBc = line.slice(bcIdx + bc.length).trim();
+
+                    const beforeLetters = (beforeBc.match(/[A-Za-z\u0600-\u06FF]/g) || []).length;
+                    const afterLetters = (afterBc.match(/[A-Za-z\u0600-\u06FF]/g) || []).length;
+
+                    let namePart = afterLetters >= beforeLetters ? afterBc : beforeBc;
+                    let numPart = afterLetters >= beforeLetters ? beforeBc : afterBc;
+
+                    let rawName = namePart.replace(/\b\d+\.\d{2}\b/g, ' ').replace(/\b15%\b/g, ' ').replace(/\s+/g, ' ').trim();
+                    if (!rawName) rawName = bc;
+
+                    const numTokens = (numPart.match(/\d+(?:,\d{3})*(?:\.\d+)?%?/g) || []);
+                    const rawNonPct = numTokens.filter(t => !t.endsWith('%'));
+                    const parsedNums = rawNonPct.map(t => ({
+                        raw: t,
+                        val: parseFloatSafe(t),
+                        hasDecimal: t.includes('.')
+                    }));
+                    const cleanNums = parsedNums.map(x => x.val);
+                    const pctTokens = numTokens.filter(t => t.endsWith('%')).map(t => parseFloatSafe(t));
+
+                    // حماية إضافية: إذا لم نكن متأكدين من بداية الجدول والباركود غير موجود بالقاعدة ولا يوجد أي سعر/مبلغ على السطر -> تجاهله (رقم مستند/رخصة)
+                    const hasAnyMoney = parsedNums.some(x => x.hasDecimal && x.val > 0);
+                    if (!isKnownInCatalog && !hasAnyMoney && (!hasExplicitHeader && !foundTableOnPrevPage)) {
+                        continue;
+                    }
+
+                    let qty = 1, bonus = 0, unitPrice = 0, disc1 = 0, disc2 = 0;
+
+                    if (parsedNums.length >= 4 && pctTokens.includes(15)) {
+                        let bestTriple = null;
+                        let bestRank = -1;
+                        for (let a = 0; a < parsedNums.length; a++) {
+                            for (let b = 0; b < parsedNums.length; b++) {
+                                if (b === a) continue;
+                                for (let c = 0; c < parsedNums.length; c++) {
+                                    if (c === a || c === b) continue;
+                                    const qObj = parsedNums[b];
+                                    const pObj = parsedNums[c];
+                                    const subObj = parsedNums[a];
+                                    if (Number.isInteger(qObj.val) && qObj.val >= 1 && qObj.val <= 10000 && pObj.val > 0 && subObj.val > 0) {
+                                        if (Math.abs(qObj.val * pObj.val - subObj.val) <= Math.max(0.05, subObj.val * 0.01)) {
+                                            let rank = 0;
+                                            if (!qObj.hasDecimal) rank += 10;
+                                            if (pObj.hasDecimal) rank += 8;
+                                            if (subObj.hasDecimal) rank += 4;
+                                            if (b < c) rank += 2;
+                                            if (rank > bestRank) {
+                                                bestRank = rank;
+                                                bestTriple = { qty: qObj.val, unitPrice: pObj.val };
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
+                        if (bestTriple) {
+                            qty = bestTriple.qty;
+                            unitPrice = bestTriple.unitPrice;
+                        } else {
+                            unitPrice = cleanNums[cleanNums.length - 1] || 0;
+                            const qObj = parsedNums.find(x => !x.hasDecimal && Number.isInteger(x.val) && x.val >= 1);
+                            if (qObj) qty = qObj.val;
+                        }
+                    } else if (parsedNums.length >= 2) {
+                        const ints = parsedNums.filter(x => !x.hasDecimal && Number.isInteger(x.val) && x.val >= 1 && x.val <= 5000);
+                        const decimals = parsedNums.filter(x => x.hasDecimal && x.val > 0);
+                        if (ints.length) qty = ints[0].val;
+                        if (decimals.length) unitPrice = decimals[0].val;
+                        else if (cleanNums.length >= 2) unitPrice = cleanNums[1];
+                    } else if (cleanNums.length === 1) {
+                        if (!parsedNums[0].hasDecimal && Number.isInteger(cleanNums[0]) && cleanNums[0] < 500) qty = cleanNums[0];
+                        else unitPrice = cleanNums[0];
                     }
-                    if (bestTriple) {
-                        qty = bestTriple.qty;
-                        unitPrice = bestTriple.unitPrice;
-                    } else {
-                        unitPrice = cleanNums[cleanNums.length - 1] || 0;
-                        const qObj = parsedNums.find(x => !x.hasDecimal && Number.isInteger(x.val) && x.val >= 1);
-                        if (qObj) qty = qObj.val;
-                    }
-                } else if (parsedNums.length >= 2) {
-                    const ints = parsedNums.filter(x => !x.hasDecimal && Number.isInteger(x.val) && x.val >= 1 && x.val <= 5000);
-                    const decimals = parsedNums.filter(x => x.hasDecimal && x.val > 0);
-                    if (ints.length) qty = ints[0].val;
-                    if (decimals.length) unitPrice = decimals[0].val;
-                    else if (cleanNums.length >= 2) unitPrice = cleanNums[1];
-                } else if (cleanNums.length === 1) {
-                    if (!parsedNums[0].hasDecimal && Number.isInteger(cleanNums[0]) && cleanNums[0] < 500) qty = cleanNums[0];
-                    else unitPrice = cleanNums[0];
-                }
 
-                // Non-VAT discounts
-                const nonVatPcts = pctTokens.filter(p => p !== 15 && p > 0 && p < 100);
-                if (nonVatPcts.length >= 1) disc1 = nonVatPcts[0];
-                if (nonVatPcts.length >= 2) disc2 = nonVatPcts[1];
+                    const nonVatPcts = pctTokens.filter(p => p !== 15 && p > 0 && p < 100);
+                    if (nonVatPcts.length >= 1) disc1 = nonVatPcts[0];
+                    if (nonVatPcts.length >= 2) disc2 = nonVatPcts[1];
 
-                const { expiry, batch } = extractDateAndBatch(line.replace(bc, ' '));
+                    const { expiry, batch } = extractDateAndBatch(line.replace(bc, ' '));
 
-                const itemObj = {
-                    raw_name: rawName,
-                    barcode: bc,
-                    gtin: bc.length === 14 ? bc : '',
-                    item_code: '',
-                    quantity: qty,
-                    bonus,
-                    invoice_price: unitPrice,
-                    cost_price: unitPrice,
-                    discount_1: disc1,
-                    discount_2: disc2,
-                    batch_number: batch,
-                    expiry_date: expiry
-                };
-                items.push(itemObj);
-                lastItem = itemObj;
-                continue;
-            }
-
-            // No barcode on line: check if it's a standard invoice item line with drug name + qty + price
-            if (isHeaderOrNoiseLine(line)) { lastItem = null; continue; }
-            const decMatches = line.match(/\b\d+\.\d{2}\b/g) || [];
-            const hasDrugName = /[A-Za-z]{3,}|[\u0621-\u064A]{3,}/.test(line);
-            if (decMatches.length >= 2 && hasDrugName && !/(total|vat|tax|subtotal|إجمالي|ضريبة|المجموع|رصيد|خصم إجمالي)/i.test(line)) {
-                const { expiry, batch } = extractDateAndBatch(line);
-                const stripped = line
-                    .replace(/\b\d+(?:,\d{3})*\.\d{2}\b/g, ' ')
-                    .replace(/\b\d+%\b/g, ' ')
-                    .replace(expiry || '___NONE___', ' ')
-                    .replace(/^\d{1,3}\s+/, '')
-                    .replace(/\s+/g, ' ').trim();
-                if (stripped.length >= 3) {
-                    const nums = (line.match(/\b\d+(?:\.\d+)?\b/g) || []).map(parseFloatSafe);
-                    const qty = nums.find(n => Number.isInteger(n) && n >= 1 && n <= 1000) || 1;
-                    const unitPrice = parseFloatSafe(decMatches[0]);
                     const itemObj = {
-                        raw_name: stripped,
-                        barcode: '',
-                        gtin: '',
+                        raw_name: rawName,
+                        barcode: bc,
+                        gtin: bc.length === 14 ? bc : '',
                         item_code: '',
                         quantity: qty,
-                        bonus: 0,
+                        bonus,
                         invoice_price: unitPrice,
                         cost_price: unitPrice,
-                        discount_1: 0,
-                        discount_2: 0,
+                        discount_1: disc1,
+                        discount_2: disc2,
                         batch_number: batch,
                         expiry_date: expiry
                     };
-                    items.push(itemObj);
+                    allItems.push(itemObj);
                     lastItem = itemObj;
+                    pageItemsCount++;
+                    continue;
+                }
+
+                // No barcode on line: ONLY accept inside the detected items table (or if page 2+ continuing table) AND never from top supplier header!
+                if (!hasExplicitHeader && !foundTableOnPrevPage && i < Math.min(10, Math.floor(lines.length * 0.35))) {
+                    continue;
+                }
+                const decMatches = line.match(/\b\d+\.\d{2}\b/g) || [];
+                const hasDrugName = /[A-Za-z]{3,}|[\u0621-\u064A]{3,}/.test(line);
+                if (decMatches.length >= 2 && hasDrugName && !/(total|vat|tax|subtotal|balance|credit|إجمالي|ضريبة|المجموع|رصيد|خصم إجمالي)/i.test(line)) {
+                    const { expiry, batch } = extractDateAndBatch(line);
+                    const stripped = line
+                        .replace(/\b\d+(?:,\d{3})*\.\d{2}\b/g, ' ')
+                        .replace(/\b\d+%\b/g, ' ')
+                        .replace(expiry || '___NONE___', ' ')
+                        .replace(/^\d{1,3}\s+/, '')
+                        .replace(/\s+/g, ' ').trim();
+                    if (stripped.length >= 3 && !isSupplierOrMetadataLine(stripped)) {
+                        const nums = (line.match(/\b\d+(?:\.\d+)?\b/g) || []).map(parseFloatSafe);
+                        const qty = nums.find(n => Number.isInteger(n) && n >= 1 && n <= 1000) || 1;
+                        const unitPrice = parseFloatSafe(decMatches[0]);
+                        const itemObj = {
+                            raw_name: stripped,
+                            barcode: '',
+                            gtin: '',
+                            item_code: '',
+                            quantity: qty,
+                            bonus: 0,
+                            invoice_price: unitPrice,
+                            cost_price: unitPrice,
+                            discount_1: 0,
+                            discount_2: 0,
+                            batch_number: batch,
+                            expiry_date: expiry
+                        };
+                        allItems.push(itemObj);
+                        lastItem = itemObj;
+                        pageItemsCount++;
+                    }
                 }
             }
         }
-        return items;
+        return allItems;
+    }
+
+    function parseInvoiceTextLines(lines) {
+        return parseInvoicePages([lines]);
     }
 
     async function parsePdfInvoiceFile(file) {
@@ -1078,7 +1302,8 @@
             console.warn('[StaticEngine] PDF preview render warning:', e);
         }
 
-        const allLines = [];
+        const pagesLines = [];
+        let totalExtractedChars = 0;
         for (let pNum = 1; pNum <= pdf.numPages; pNum++) {
             const page = await pdf.getPage(pNum);
             const textContent = await page.getTextContent();
@@ -1086,12 +1311,11 @@
             for (const it of textContent.items) {
                 const str = String(it.str || '').trim();
                 if (!str) continue;
-                const tx = it.transform; // [scaleX, skewY, skewX, scaleY, x, y]
+                const tx = it.transform;
                 spans.push({ str, x: tx[4], y: tx[5] });
             }
-            if (!spans.length) continue;
+            if (!spans.length) { pagesLines.push([]); continue; }
 
-            // Group spans into visual rows by Y coordinate (top-to-bottom = descending Y in PDF space)
             spans.sort((a, b) => b.y - a.y || a.x - b.x);
             const rows = [];
             for (const sp of spans) {
@@ -1105,18 +1329,22 @@
                 }
                 if (!placed) rows.push({ y: sp.y, spans: [sp] });
             }
+            const pLines = [];
             for (const row of rows) {
                 row.spans.sort((a, b) => a.x - b.x);
-                allLines.push(row.spans.map(s => s.str).join(' '));
+                const joined = row.spans.map(s => s.str).join(' ');
+                pLines.push(joined);
+                totalExtractedChars += joined.length;
             }
+            pagesLines.push(pLines);
         }
 
-        let items = parseInvoiceTextLines(allLines);
+        let items = parseInvoicePages(pagesLines);
 
         // If PDF is scanned (image-only, very little extracted text), run browser OCR via Tesseract.js!
-        if (items.length === 0 && allLines.join(' ').trim().length < 40) {
-            const ocrLines = await runBrowserOcrOnPdf(pdf);
-            items = parseInvoiceTextLines(ocrLines);
+        if (items.length === 0 && totalExtractedChars < 40) {
+            const ocrPages = await runBrowserOcrOnPdf(pdf);
+            items = parseInvoicePages(ocrPages);
         }
 
         return { items, previewUrl: previewDataUrl };
@@ -1136,7 +1364,7 @@
 
     async function runBrowserOcrOnPdf(pdf) {
         const Tesseract = await ensureTesseract();
-        const lines = [];
+        const pages = [];
         const maxPages = Math.min(pdf.numPages, 5);
         for (let p = 1; p <= maxPages; p++) {
             const page = await pdf.getPage(p);
@@ -1146,11 +1374,9 @@
             canvas.height = vp.height;
             await page.render({ canvasContext: canvas.getContext('2d'), viewport: vp }).promise;
             const { data } = await Tesseract.recognize(canvas, 'eng+ara');
-            if (data && data.text) {
-                lines.push(...data.text.split(/\r?\n/));
-            }
+            pages.push((data && data.text) ? data.text.split(/\r?\n/) : []);
         }
-        return lines;
+        return pages;
     }
 
     async function parseImageInvoiceFile(file) {

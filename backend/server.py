@@ -894,19 +894,31 @@ class AppRequestHandler(BaseHTTPRequestHandler):
 
                 filtered_items = []
                 for m in matched_items:
-                    # إذا كان الصنف له باركود حقيقي مطابق فلا نستبعده أبداً
+                    # إذا كان الصنف مطابقاً فعلياً بالباركود أو GTIN أو الكود في قاعدة الأصناف فلا نستبعده أبداً
+                    if m.get("match_type") in ("gtin", "barcode", "code", "alias"):
+                        filtered_items.append(m)
+                        continue
+
                     bc_val = str(m.get("invoice_barcode") or m.get("barcode") or m.get("gtin") or "").strip()
-                    if bc_val and len(bc_val) >= 7 and not bc_val.startswith(('3142', '3020', '05', '01', '7009')):
+                    if bc_val and len(bc_val) >= 7 and not bc_val.startswith(('300', '301', '302', '310', '311', '312', '314', '05', '01', '700', '9200', '800', '966')):
                         filtered_items.append(m)
                         continue
 
                     raw_n = (m.get("raw_name") or "").lower()
                     if any(kw in raw_n for kw in [
-                        'tax invoice', 'فاتورة ضريبية', 'customer po', 'salesman', 'مندوب',
-                        'signature', 'توقيع المستلم', 'camscanner', 'grand total', 'net total', 'invoice total',
-                        'terms of payment', 'سجل تجاري', 'customer', 'address', 'tel.', 'gln', 'invoico',
-                        'payment date', 'orqinial', 'original', 'امر شراء', 'شروط السداد', 'تاريخ السداد',
-                        'bank details', 'iban number', 'account name'
+                        'tax invoice', 'simplified tax', 'فاتورة ضريبية', 'فاتورة مبسطة', 'فاتورة مبيعات',
+                        'customer po', 'salesman', 'مندوب', 'بيانات المورد', 'اسم المورد', 'بيانات العميل', 'اسم العميل',
+                        'supplier', 'vendor', 'bill to', 'ship to', 'sold to', 'client', 'trade company', 'trading company',
+                        'signature', 'توقيع المستلم', 'توقيع', 'الختم', 'camscanner', 'grand total', 'net total', 'invoice total',
+                        'total before vat', 'total after vat', 'sub total', 'subtotal', 'balance due', 'amount due',
+                        'terms of payment', 'سجل تجاري', 'السجل التجاري', 'الرقم الضريبي', 'رقم ضريبي', 'رقم موحد',
+                        'vat no', 'vat number', 'vat id', 'tax no', 'tax id', 'c.r.', 'c.r:', 'cr no', 'cr:', 'commercial reg',
+                        'customer', 'address', 'العنوان', 'الرياض', 'جدة', 'الدمام', 'المملكة العربية السعودية', 'riyadh', 'jeddah', 'saudi',
+                        'tel.', 'tel:', 'phone', 'mobile', 'fax', 'هاتف', 'جوال', 'فاكس', 'email', 'www.', 'http',
+                        'gln', 'invoico', 'invoice no', 'invoice date', 'رقم الفاتورة', 'تاريخ الفاتورة',
+                        'payment date', 'orqinial', 'original', 'امر شراء', 'أمر شراء', 'شروط السداد', 'تاريخ السداد',
+                        'bank details', 'iban', 'swift', 'account name', 'الحساب البنكي', 'بيانات البنك', 'ايبان',
+                        'فقط لا غير', 'إجمالي الرصيد', 'الرصيد المستحق'
                     ]):
                         continue
                     filtered_items.append(m)
