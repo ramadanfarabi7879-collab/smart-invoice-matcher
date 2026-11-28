@@ -378,12 +378,9 @@ function setupInvoiceUpload() {
 
 
 
-                // تحميل وعرض صورة الفاتورة الأصلية تلقائياً
-
-                if (data.preview_url) {
-
-                    loadInvoiceImage(data.preview_url);
-
+                // تحميل وعرض جميع صفحات الفاتورة الأصلية مع الترقيم التلقائي لكل صنف
+                if ((data.preview_pages && data.preview_pages.length > 0) || data.preview_url) {
+                    loadInvoiceImage(data.preview_url, data.preview_pages, data.total_items || currentItems.length);
                 }
 
             } else {
@@ -4847,10 +4844,12 @@ function setupInvoiceImageViewer() {
 
     function updateTransform() {
 
-        if (!imgEl) return;
-
-        imgEl.style.transform = `scale(${currentInvoiceImgZoom}) rotate(${currentInvoiceImgRotation}deg)`;
-
+        const pagesStack = document.getElementById('invoice-pages-stack');
+        const targets = pagesStack ? Array.from(pagesStack.querySelectorAll('.invoice-page-img')) : (imgEl ? [imgEl] : []);
+        targets.forEach(el => {
+            el.style.transform = `scale(${currentInvoiceImgZoom}) rotate(${currentInvoiceImgRotation}deg)`;
+            el.style.transformOrigin = 'top center';
+        });
         if (zoomText) zoomText.textContent = `${Math.round(currentInvoiceImgZoom * 100)}%`;
 
     }
@@ -4947,6 +4946,25 @@ function setupInvoiceImageViewer() {
 
         openNewTab.addEventListener('click', (e) => {
 
+            if (window.currentInvoicePreviewPages && window.currentInvoicePreviewPages.length > 0) {
+                e.preventDefault();
+                const win = window.open('', '_blank');
+                if (win) {
+                    const pagesHtml = window.currentInvoicePreviewPages.map(p => `
+                        <div style="margin:0 auto 24px;max-width:960px;background:#1e293b;border-radius:12px;overflow:hidden;border:1px solid #334155;">
+                            <div style="padding:8px 14px;background:#0f172a;color:#e2e8f0;font-family:Cairo,sans-serif;font-size:13px;font-weight:700;display:flex;justify-content:space-between;">
+                                <span>📄 صفحة ${p.page} من ${p.total_pages}</span>
+                                <span>${p.items_count > 0 ? `الأصناف المرقّمة: ${p.items_count} (#${p.start_num} إلى #${p.end_num})` : 'بدون أصناف (ملخص / تذييل)'}</span>
+                            </div>
+                            <img src="${p.url}" style="width:100%;display:block;" />
+                        </div>
+                    `).join('');
+                    win.document.write(`<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="UTF-8"><title>معاينة صفحات الفاتورة المرقّمة</title></head><body style="margin:0;padding:20px;background:#020617;">${pagesHtml}</body></html>`);
+                    win.document.close();
+                }
+                return;
+            }
+
             if (currentInvoiceImgUrl) {
 
                 openNewTab.href = currentInvoiceImgUrl;
@@ -4997,43 +5015,64 @@ function setupInvoiceImageViewer() {
 
 
 
-function loadInvoiceImage(url) {
+function loadInvoiceImage(url, previewPages = null, totalExtractedItems = null) {
 
     const panel = document.getElementById('invoice-image-panel');
-
+    const scrollBox = document.getElementById('invoice-image-scroll-box');
     const imgEl = document.getElementById('invoice-original-img');
-
     const openNewTab = document.getElementById('btn-img-open-newtab');
-
     const txt = document.getElementById('btn-toggle-invoice-image-text');
+    const pagesBadge = document.getElementById('img-pages-badge');
 
+    if (!panel || !scrollBox) return;
 
-
-    if (!imgEl || !panel) return;
-
-
-
-    currentInvoiceImgUrl = url;
-
-    imgEl.src = url;
+    currentInvoiceImgUrl = url || (previewPages && previewPages[0] ? previewPages[0].url : '');
+    window.currentInvoicePreviewPages = (Array.isArray(previewPages) && previewPages.length > 0) ? previewPages : null;
 
     panel.classList.remove('hidden');
-
     if (txt) txt.textContent = "إخفاء صورة الفاتورة";
-
-    if (openNewTab) openNewTab.href = url;
-
-
+    if (openNewTab && currentInvoiceImgUrl) openNewTab.href = currentInvoiceImgUrl;
 
     currentInvoiceImgZoom = 1.0;
-
     currentInvoiceImgRotation = 0;
-
-    imgEl.style.transform = `scale(1) rotate(0deg)`;
-
     const zoomText = document.getElementById('img-zoom-level');
-
     if (zoomText) zoomText.textContent = '100%';
+
+    // عرض جميع صفحات الـ PDF مرقّمة بوضوح داخل لوحة المعاينة
+    if (window.currentInvoicePreviewPages) {
+        const totalPages = window.currentInvoicePreviewPages.length;
+        const numberedTotal = window.currentInvoicePreviewPages.reduce((acc, p) => acc + (p.items_count || 0), 0);
+        const sysCount = totalExtractedItems !== null ? totalExtractedItems : (typeof currentItems !== 'undefined' ? currentItems.length : numberedTotal);
+
+        if (pagesBadge) {
+            pagesBadge.textContent = `📄 ${totalPages} ${totalPages === 1 ? 'صفحة' : 'صفحات'} | 🔢 مرقّم بالفاتورة: ${numberedTotal} | ✅ بالجدول: ${sysCount}`;
+            pagesBadge.classList.remove('hidden');
+        }
+
+        scrollBox.className = 'flex-1 overflow-auto p-3 min-h-[450px] max-h-[75vh] bg-slate-950/80';
+        scrollBox.innerHTML = `
+            <div id="invoice-pages-stack" class="flex flex-col items-center gap-4 w-full">
+                ${window.currentInvoicePreviewPages.map(p => `
+                    <div class="w-full bg-slate-900 rounded-xl border border-slate-700/80 overflow-hidden shadow-xl">
+                        <div class="px-3 py-1.5 bg-slate-800/95 border-b border-slate-700 flex flex-wrap items-center justify-between gap-2 text-[11px] font-bold">
+                            <span class="text-indigo-300">📄 صفحة ${p.page} من ${p.total_pages}</span>
+                            ${p.items_count > 0
+                                ? `<span class="bg-indigo-600/90 text-white px-2 py-0.5 rounded-full font-mono text-[10px]">مرقّم: ${p.items_count} صنف (#${p.start_num} ← #${p.end_num})</span>`
+                                : `<span class="bg-slate-700 text-slate-300 px-2 py-0.5 rounded-full text-[10px]">صفحة ملخص / بدون أصناف</span>`
+                            }
+                        </div>
+                        <div class="p-2 flex justify-center overflow-auto bg-slate-950/60">
+                            <img src="${p.url}" alt="صفحة ${p.page}" class="invoice-page-img transition-transform duration-100 origin-top shadow-lg rounded max-w-full">
+                        </div>
+                    </div>
+                `).join('')}
+            </div>
+        `;
+    } else if (url) {
+        if (pagesBadge) pagesBadge.classList.add('hidden');
+        scrollBox.className = 'flex-1 overflow-auto p-4 min-h-[450px] max-h-[75vh] flex items-start justify-center bg-slate-950/70 cursor-grab active:cursor-grabbing';
+        scrollBox.innerHTML = `<img id="invoice-original-img" src="${url}" alt="صورة الفاتورة المرفوعة" class="invoice-page-img transition-transform duration-100 origin-top shadow-2xl rounded max-w-full">`;
+    }
 
 }
 

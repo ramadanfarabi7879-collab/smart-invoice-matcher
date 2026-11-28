@@ -226,10 +226,11 @@
                     <div id="invoice-image-panel" class="w-full lg:w-1/2 border-b lg:border-b-0 lg:border-l border-slate-200 bg-slate-900/95 flex flex-col hidden select-none">
                         <!-- شريط تحكم الصورة -->
                         <div class="p-2.5 bg-slate-900 border-b border-slate-800 text-white flex flex-wrap items-center justify-between gap-2 text-xs">
-                            <div class="flex items-center gap-2">
+                            <div class="flex flex-wrap items-center gap-2">
                                 <span class="text-sm">🖼️</span>
-                                <span class="font-bold text-slate-200">صورة الفاتورة الأصلية</span>
+                                <span class="font-bold text-slate-200">صفحات الفاتورة الأصلية</span>
                                 <span id="img-zoom-level" class="text-[10px] bg-slate-800 text-indigo-300 px-2 py-0.5 rounded font-mono">100%</span>
+                                <span id="img-pages-badge" class="hidden text-[10px] bg-emerald-900/80 text-emerald-200 border border-emerald-700/60 px-2 py-0.5 rounded font-bold"></span>
                             </div>
                             <div class="flex items-center gap-1.5">
                                 <button type="button" id="btn-img-zoom-in" class="bg-slate-800 hover:bg-slate-700 text-white px-2 py-1 rounded text-xs font-bold" title="تكبير">+</button>
@@ -985,8 +986,8 @@
             pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
         }
     </script>
-    <script src="browser-backend.js?v=20261128_v6"></script>
+    <script src="browser-backend.js?v=20261128_v8"></script>
     <!-- ملف السكريبت -->
-    <script src="app.js?v=20261128_v12"></script>
+    <script src="app.js?v=20261128_v13"></script>
 </body>
 </html>
