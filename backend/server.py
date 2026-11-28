@@ -240,16 +240,20 @@ class AppRequestHandler(BaseHTTPRequestHandler):
                 self.send_json({"detail": "صورة الفاتورة غير موجودة"}, 404)
                 return
 
-            # إذا كان الملف PDF، نقوم بتصييره صورة فوراً لعرضه مباشرة في عنصر img
+            # إذا كان الملف PDF، نقوم بتصيير الصفحة المطلوبة صورة فوراً لعرضها في عنصر img
             if target_file.lower().endswith('.pdf'):
                 try:
                     import pypdfium2
+                    page_num_str = params.get('page', ['1'])[0]
+                    page_idx = max(0, (int(page_num_str) - 1) if page_num_str.isdigit() else 0)
                     pdf = pypdfium2.PdfDocument(target_file)
-                    page = pdf[0]
-                    pil_img = page.render(scale=2.0).to_pil()
+                    if page_idx >= len(pdf):
+                        page_idx = 0
+                    page = pdf[page_idx]
+                    pil_img = page.render(scale=1.6).to_pil()
                     import io
                     buf = io.BytesIO()
-                    pil_img.save(buf, format='JPEG', quality=90)
+                    pil_img.save(buf, format='JPEG', quality=85)
                     img_bytes = buf.getvalue()
                     self.send_response(200)
                     self.send_header('Content-Type', 'image/jpeg')
@@ -894,34 +898,63 @@ class AppRequestHandler(BaseHTTPRequestHandler):
 
                 filtered_items = []
                 for m in matched_items:
+                    raw_n_orig = str(m.get("raw_name") or "").strip()
+                    raw_n = raw_n_orig.lower()
+
+                    # استبعاد سطور أرقام الصفحات الوهمية مثل "صنف 1/14" أو "1/14" أو "8/14"
+                    if re.match(r'^(?:صنف\s*)?\d{1,3}\s*/\s*\d{1,3}$', raw_n_orig):
+                        continue
+                    bc_raw_check = str(m.get("invoice_barcode") or m.get("barcode") or m.get("gtin") or "").strip()
+                    if re.match(r'^\d{1,3}\s*/\s*\d{1,3}$', bc_raw_check):
+                        continue
+                    # استبعاد السطور التي فيها السعر رقم حساب بنكي أو سجل تجاري (>= 100,000)
+                    if float(m.get("cost_price") or 0) >= 100000:
+                        continue
+
                     # إذا كان الصنف مطابقاً فعلياً بالباركود أو GTIN أو الكود في قاعدة الأصناف فلا نستبعده أبداً
                     if m.get("match_type") in ("gtin", "barcode", "code", "alias"):
                         filtered_items.append(m)
                         continue
 
-                    bc_val = str(m.get("invoice_barcode") or m.get("barcode") or m.get("gtin") or "").strip()
+                    bc_val = bc_raw_check
                     if bc_val and len(bc_val) >= 7 and not bc_val.startswith(('300', '301', '302', '310', '311', '312', '314', '05', '01', '700', '9200', '800', '966')):
                         filtered_items.append(m)
                         continue
 
-                    raw_n = (m.get("raw_name") or "").lower()
                     if any(kw in raw_n for kw in [
                         'tax invoice', 'simplified tax', 'فاتورة ضريبية', 'فاتورة مبسطة', 'فاتورة مبيعات',
                         'customer po', 'salesman', 'مندوب', 'بيانات المورد', 'اسم المورد', 'بيانات العميل', 'اسم العميل',
-                        'supplier', 'vendor', 'bill to', 'ship to', 'sold to', 'client', 'trade company', 'trading company',
-                        'signature', 'توقيع المستلم', 'توقيع', 'الختم', 'camscanner', 'grand total', 'net total', 'invoice total',
+                        'supplier name', 'vendor name', 'bill to', 'ship to', 'sold to', 'trade company', 'trading company',
+                        'receiver signature', 'توقيع المستلم', 'camscanner', 'grand total', 'net total', 'invoice total',
                         'total before vat', 'total after vat', 'sub total', 'subtotal', 'balance due', 'amount due',
                         'terms of payment', 'سجل تجاري', 'السجل التجاري', 'الرقم الضريبي', 'رقم ضريبي', 'رقم موحد',
                         'vat no', 'vat number', 'vat id', 'tax no', 'tax id', 'c.r.', 'c.r:', 'cr no', 'cr:', 'commercial reg',
-                        'customer', 'address', 'العنوان', 'الرياض', 'جدة', 'الدمام', 'المملكة العربية السعودية', 'riyadh', 'jeddah', 'saudi',
-                        'tel.', 'tel:', 'phone', 'mobile', 'fax', 'هاتف', 'جوال', 'فاكس', 'email', 'www.', 'http',
-                        'gln', 'invoico', 'invoice no', 'invoice date', 'رقم الفاتورة', 'تاريخ الفاتورة',
-                        'payment date', 'orqinial', 'original', 'امر شراء', 'أمر شراء', 'شروط السداد', 'تاريخ السداد',
-                        'bank details', 'iban', 'swift', 'account name', 'الحساب البنكي', 'بيانات البنك', 'ايبان',
+                        'address:', 'العنوان:', 'المملكة العربية السعودية', 'saudi arabia',
+                        'tel.', 'tel:', 'phone:', 'mobile:', 'fax:', 'هاتف:', 'جوال:', 'فاكس:', 'email:', 'www.', 'http',
+                        'gln:', 'invoico', 'invoice no', 'invoice date', 'رقم الفاتورة', 'تاريخ الفاتورة',
+                        'payment date', 'امر شراء', 'أمر شراء', 'شروط السداد', 'تاريخ السداد',
+                        'bank details', 'iban', 'swift', 'account name', 'الحساب البنكي', 'بيانات البنك', 'ايبان', 'رقم الحساب',
                         'فقط لا غير', 'إجمالي الرصيد', 'الرصيد المستحق'
                     ]):
                         continue
                     filtered_items.append(m)
+
+                # تنقية الباتش من القيم الوهمية (مثل كلمة "صنف" أو التركيزات أو الأرقام التسلسلية 1,2,3...)
+                num_batches = []
+                for idx_b, m in enumerate(filtered_items):
+                    b_val = str(m.get("batch_number") or "").strip()
+                    if not b_val:
+                        continue
+                    if b_val in ('صنف', '-', '—') or re.match(r'^\d+(?:\.\d+)?(ML|MG|MCG|GM|G|KG|L|OZ|TAB|TABS|CAP|CAPS|PC|PCS|S|H|HR|HRS|MM|CM|IU)$', b_val, re.I) or re.match(r'^(SPF\d+|UV\d+|TYPE\d+|NO\d+|VIT\d+|B\d{1,2}|D\d|COQ10)$', b_val, re.I):
+                        m["batch_number"] = ""
+                        continue
+                    if b_val.isdigit():
+                        num_batches.append((idx_b, int(b_val)))
+                if len(num_batches) >= 3:
+                    seq_steps = sum(1 for k in range(1, len(num_batches)) if num_batches[k][1] == num_batches[k - 1][1] + 1)
+                    if seq_steps / (len(num_batches) - 1) >= 0.65:
+                        for idx_b, _ in num_batches:
+                            filtered_items[idx_b]["batch_number"] = ""
 
                 print(f"[INVOICE UPLOAD] Total filtered items to return: {len(filtered_items)}\n")
 
@@ -939,12 +972,116 @@ class AppRequestHandler(BaseHTTPRequestHandler):
 
                 inv_file_id = os.path.basename(temp_path)
                 preview_url = f"/api/invoice/preview-image?id={inv_file_id}"
+                preview_pages = []
+                total_pages = 1
+
+                # تصيير جميع صفحات الـ PDF مع طباعة أرقام الأصناف (#1, #2, #3...) مباشرة على هامش كل صفحة
+                if temp_path.lower().endswith('.pdf'):
+                    try:
+                        import pypdfium2
+                        import pdfplumber
+                        from PIL import ImageDraw, ImageFont
+
+                        pdf_doc = pypdfium2.PdfDocument(temp_path)
+                        total_pages = len(pdf_doc)
+                        render_scale = 1.25 if total_pages > 8 else 1.5
+
+                        # تحديد الصفحة وموقع Y النسبي لكل صنف مستخرج بالبحث عن باركوده أو كوده أو اسمه في صفحات الـ PDF
+                        item_positions = {}  # page_idx -> list of (num, y_ratio)
+                        try:
+                            with pdfplumber.open(temp_path) as pl_pdf:
+                                page_words_cache = []
+                                for pl_page in pl_pdf.pages:
+                                    w_list = pl_page.extract_words() or []
+                                    ph = float(pl_page.height or 842.0)
+                                    page_words_cache.append((ph, w_list))
+
+                                cursor_page = 0
+                                cursor_y = -1.0
+                                for item_num, it in enumerate(filtered_items, start=1):
+                                    bc_cand = str(it.get("invoice_barcode") or it.get("barcode") or it.get("invoice_gtin") or "").split(',')[0].strip()
+                                    code_cand = str(it.get("item_code") or it.get("matched_code") or "").strip()
+                                    name_tokens = [tok.lower() for tok in re.findall(r'[A-Za-z0-9]{4,}', str(it.get("raw_name") or ""))][:3]
+
+                                    found_p = None
+                                    found_y = None
+                                    for p_i in range(cursor_page, len(page_words_cache)):
+                                        ph, w_list = page_words_cache[p_i]
+                                        min_y = cursor_y - 2.0 if p_i == cursor_page else -1.0
+                                        for w in w_list:
+                                            wt = str(w.get('text') or '')
+                                            wy = float(w.get('top') or 0.0)
+                                            if wy < min_y:
+                                                continue
+                                            if bc_cand and len(bc_cand) >= 7 and bc_cand in wt:
+                                                found_p, found_y = p_i, wy / ph
+                                                cursor_page, cursor_y = p_i, wy + 1.0
+                                                break
+                                            if not bc_cand and code_cand and len(code_cand) >= 4 and (f"[{code_cand}]" in wt or wt == code_cand):
+                                                found_p, found_y = p_i, wy / ph
+                                                cursor_page, cursor_y = p_i, wy + 1.0
+                                                break
+                                        if found_p is not None:
+                                            break
+                                        if name_tokens:
+                                            wt_lower = [(float(w.get('top') or 0.0), str(w.get('text') or '').lower()) for w in w_list if float(w.get('top') or 0.0) >= min_y]
+                                            for wy, wtl in wt_lower:
+                                                if name_tokens[0] in wtl:
+                                                    found_p, found_y = p_i, wy / ph
+                                                    cursor_page, cursor_y = p_i, wy + 1.0
+                                                    break
+                                        if found_p is not None:
+                                            break
+
+                                    if found_p is not None:
+                                        item_positions.setdefault(found_p, []).append((item_num, found_y))
+                        except Exception as pos_err:
+                            print(f"Warning locating PDF item positions: {pos_err}")
+
+                        for p_i in range(total_pages):
+                            pil_img = pdf_doc[p_i].render(scale=render_scale).to_pil()
+                            draw = ImageDraw.Draw(pil_img, 'RGBA')
+                            iw, ih = pil_img.size
+                            p_entries = item_positions.get(p_i, [])
+
+                            for num_val, y_ratio in p_entries:
+                                cy = int(y_ratio * ih) + 6
+                                if cy < 10 or cy > ih - 10:
+                                    continue
+                                # خط إرشادي خفيف
+                                draw.line([(4, cy), (iw - 4, cy)], fill=(79, 70, 229, 45), width=1)
+                                # شارة ترقيم واضحة على الهامش الأيمن
+                                lbl = str(num_val)
+                                bw = max(24, len(lbl) * 8 + 10)
+                                bh = 16
+                                bx = iw - bw - 3
+                                by = cy - bh // 2
+                                draw.rounded_rectangle([(bx, by), (bx + bw, by + bh)], radius=4, fill=(67, 56, 202, 235))
+                                draw.text((bx + bw // 2, by + bh // 2), lbl, fill=(255, 255, 255, 255), anchor="mm")
+
+                            page_img_name = f"{inv_file_id}_p{p_i + 1}.jpg"
+                            page_img_path = os.path.join(TEMP_DIR, page_img_name)
+                            pil_img.convert('RGB').save(page_img_path, format='JPEG', quality=80)
+                            preview_pages.append({
+                                "page": p_i + 1,
+                                "total_pages": total_pages,
+                                "url": f"/api/invoice/preview-image?id={page_img_name}",
+                                "items_count": len(p_entries),
+                                "start_num": p_entries[0][0] if p_entries else None,
+                                "end_num": p_entries[-1][0] if p_entries else None
+                            })
+                        if preview_pages:
+                            preview_url = preview_pages[0]["url"]
+                    except Exception as mp_err:
+                        print(f"Warning rendering multi-page PDF previews: {mp_err}")
 
                 self.send_json({
                     "success": True,
                     "filename": file_info['filename'],
                     "temp_file_id": inv_file_id,
                     "preview_url": preview_url,
+                    "preview_pages": preview_pages if preview_pages else None,
+                    "total_pages": total_pages,
                     "total_items": len(filtered_items),
                     "items": filtered_items,
                     "raw_columns": raw_columns
