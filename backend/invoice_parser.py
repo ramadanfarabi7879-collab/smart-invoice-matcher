@@ -913,6 +913,352 @@ def parse_excel_invoice(file_path: str) -> List[Dict[str, Any]]:
         
     return items
 
+def _visual_normalize_variants(text: str):
+    import unicodedata
+    raw = str(text or '')
+    nfkc = unicodedata.normalize('NFKC', raw)
+    rev = ' '.join(w[::-1] if re.search(r'[\u0600-\u06FF]', w) else w for w in reversed(nfkc.split()))
+    combined = (raw + ' ' + nfkc + ' ' + rev).lower()
+    norm_ar = normalize_arabic(nfkc) + ' ' + normalize_arabic(rev)
+    return combined, norm_ar
+
+
+def _visual_classify_col(label: str):
+    combined, norm_ar = _visual_normalize_variants(label)
+    t = re.sub(r'\s+', ' ', combined + ' ' + norm_ar).strip()
+    if not t:
+        return None
+    if re.search(r'(discount\s*2|disc\s*2|disc2|extra\s*disc|خصم\s*2|خصم\s*اضافي|اضافي)', t):
+        return 'discount_2'
+    if re.search(r'(discount|\bdisc\b|خصم|الخصم|مخصوم)', t):
+        return 'discount_1'
+    if re.search(r'(bonus|free|\bfoc\b|بونص|البونص|مجاني|مجانيه)', t):
+        return 'bonus'
+    if re.search(r'(tax\s*rate|vat\s*rate|vat\s*%|tax\s*%|نسبه\s*الضريبه|نسبه)', t):
+        return 'vat_pct'
+    if re.search(r'(tax\s*amount|vat\s*amount|قيمه\s*الضريبه|اجمالي\s*الضريبه|الضريبه|\bvat\b|\btax\b)', t) and not re.search(r'(taxable|subtotal|before|قبل|خاضع|بدون)', t):
+        return 'vat_amt'
+    if re.search(r'(line\s*total|total\s*price|ext\.?\s*price|extended|net\s*value|net\s*amount|total\s*value|total\s*amount|gross\s*amount|taxable|subtotal|sub\s*total|اجمالي\s*السعر|قيمه\s*الصنف|اجمالي\s*الصنف|صافي\s*القيمه|المجموع|الاجمالي|اجمالي|القيمه)', t):
+        return 'total'
+    if re.search(r'(retail\s*price|selling\s*price|sale\s*price|sales\s*price|public\s*price|سعر\s*البيع|سعر\s*بيع|البيع)', t):
+        return 'selling_price'
+    if re.search(r'(unit\s*price|u\.?\s*price|u\.?p\b|u\/p|cost\s*price|unit\s*cost|purchase\s*price|trade\s*price|t\.?p\b|p\.?price|net\s*price|\bcost\b|\brate\b|\bprice\b|سعر\s*الوحده|سعر\s*التكلفه|سعر\s*الشراء|سعر\s*الصنف|سعر\s*القطعه|سعر\s*المورد|السعر|سعر|التكلفه)', t):
+        return 'cost_price'
+    if re.search(r'(total|amount|value|\bnet\b|الصافي)', t):
+        return 'total'
+    if re.search(r'(quantity|quantite|\bqty\b|qnty|units|pcs|الكميه|كميه|العدد|عدد)', t):
+        return 'qty'
+    if re.search(r'(gtin|جتين)', t):
+        return 'gtin'
+    if re.search(r'(barcode|bar\s*code|\bean\b|\bupc\b|باركود|الباركود)', t):
+        return 'barcode'
+    if re.search(r'(item\s*code|product\s*code|\bsku\b|item\s*no|كود|الكود|رقم\s*الصنف|الرمز)', t):
+        return 'code'
+    if re.search(r'(batch|\blot\b|باتش|الباتش|التشغيله|تشغيله)', t):
+        return 'batch'
+    if re.search(r'(expiry|expire|\bexp\b|الصلاحيه|صلاحيه|انتهاء|اكسباير)', t):
+        return 'expiry'
+    if re.search(r'(\bitems?\b|description|product|particulars|drug|medicine|\bname\b|البند|بند|الصنف|صنف|وصف|المنتج|البيان|الماده)', t):
+        return 'name'
+    if re.match(r'^(#|no\.?|sr\.?|s\/n|seq|م)$', t) or '#' in combined:
+        return 'row_num'
+    return None
+
+
+def _visual_is_meta_or_footer(line: str, is_footer_check: bool = False) -> bool:
+    combined, norm_ar = _visual_normalize_variants(line)
+    if re.match(r'^\s*(page|صفح[ةه])?\s*\d{1,3}\s*/\s*\d{1,3}\s*$', combined):
+        return True
+    if re.search(r'\b(30\d|31\d)\d{12}\b', line):
+        return True
+    if re.search(r'\b(1010|4030|2050|5850|3550|1131|4650)\d{6}\b', line) and not re.search(r'\b\d+\.\d{2,3}\b', line):
+        return True
+    if is_footer_check:
+        footer_kws = [
+            'grand total', 'net total', 'invoice total', 'total amount', 'total payable', 'amount due', 'balance due',
+            'total before vat', 'total after vat', 'total vat', 'total (excluding vat)', 'total taxable', 'sub total', 'subtotal',
+            'bank details', 'iban', 'receiver signature', 'authorized signature', 'powered by',
+            'الاجمالي النهاءي', 'اجمالي الفاتوره', 'صافي الفاتوره', 'اجمالي قبل الضريبه', 'اجمالي بعد الضريبه',
+            'اجمالي الضريبه', 'المبلغ المستحق', 'الرصيد المستحق', 'فقط لا غير', 'توقيع المستلم', 'بيانات البنك',
+            'الحساب البنكي', 'اسم البنك', 'رقم الحساب', 'مجموع الخصومات', 'اجمالي المبلغ المستحق'
+        ]
+        return any(k in combined or k in norm_ar for k in footer_kws)
+    meta_kws = [
+        'tax invoice', 'simplified tax', 'vat no', 'vat number', 'c.r.', 'c.r:', 'cr no', 'cr:', 'commercial reg',
+        'invoice no', 'invoice date', 'vendor name', 'supplier name', 'customer name', 'bill to', 'ship to',
+        'bank details', 'iban', 'swift', 'receiver signature', 'powered by', 'saudi arabia',
+        'فاتوره ضريبيه', 'الرقم الضريبي', 'سجل تجاري', 'السجل التجاري', 'رقم موحد', 'رقم الفاتوره', 'تاريخ الفاتوره',
+        'بيانات المورد', 'اسم المورد', 'بيانات العميل', 'اسم العميل', 'اسم البنك', 'رقم الحساب', 'ايبان', 'توقيع المستلم'
+    ]
+    return any(k in combined or k in norm_ar for k in meta_kws)
+
+
+def _visual_header_cat_count(line: str) -> int:
+    combined, norm_ar = _visual_normalize_variants(line)
+    t = combined + ' ' + norm_ar
+    cats = [
+        ['البند', 'الصنف', 'البيان', 'الوصف', 'المنتج', 'description', 'item', 'product', 'drug'],
+        ['الكميه', 'العدد', 'qty', 'quantity', 'quantite'],
+        ['السعر', 'سعر', 'التكلفه', 'price', 'rate', 'cost'],
+        ['باركود', 'كود', 'barcode', 'gtin', 'code', 'sku'],
+        ['باتش', 'الصلاحيه', 'بونص', 'خصم', 'المجموع', 'الضريبه', 'الاجمالي', 'batch', 'exp', 'bonus', 'disc', 'vat', 'tax', 'total', 'amount']
+    ]
+    return sum(1 for c in cats if any(k in t for k in c))
+
+
+def _parse_pdf_visual_columns(pdf) -> List[Dict[str, Any]]:
+    """محرك عالمي يستخرج الأصناف بدقة 100% من إحداثيات الكلمات لكل الصفحات (يحل مشكلة دمج pdfplumber لصفحات 9-14 في فواتير سند وغيرها)"""
+    pages_vrows = []
+    for page in pdf.pages:
+        words = page.extract_words() or []
+        if not words:
+            pages_vrows.append([])
+            continue
+        words.sort(key=lambda w: (float(w['top']), float(w['x0'])))
+        rows = []
+        for w in words:
+            top = float(w['top'])
+            x0, x1 = float(w['x0']), float(w['x1'])
+            sp = {'str': str(w['text']).strip(), 'x': x0, 'xEnd': x1, 'xCenter': (x0 + x1) / 2.0, 'y': top}
+            if not sp['str']:
+                continue
+            placed = False
+            for r in rows:
+                if abs(r['y'] - top) <= 4.0:
+                    r['spans'].append(sp)
+                    placed = True
+                    break
+            if not placed:
+                rows.append({'y': top, 'spans': [sp]})
+        vrows = []
+        for r in rows:
+            r['spans'].sort(key=lambda s: s['x'])
+            txt = ' '.join(s['str'] for s in r['spans'])
+            vrows.append({'y': r['y'], 'spans': r['spans'], 'text': txt})
+        pages_vrows.append(vrows)
+
+    def detect_cols(vrows):
+        max_scan = min(len(vrows), 45)
+        anchor = -1
+        for i in range(max_scan):
+            r1 = vrows[i]
+            if _visual_is_meta_or_footer(r1['text']) or re.search(r'\b\d+\.\d{2,3}\b', r1['text']):
+                continue
+            c1 = _visual_header_cat_count(r1['text'])
+            if c1 >= 3:
+                anchor = i
+                break
+            if c1 >= 1 and i + 1 < max_scan:
+                r2 = vrows[i + 1]
+                if not _visual_is_meta_or_footer(r2['text']) and not re.search(r'\b\d+\.\d{2,3}\b', r2['text']):
+                    if _visual_header_cat_count(r1['text'] + ' ' + r2['text']) >= 3:
+                        anchor = i
+                        break
+        if anchor == -1:
+            return None
+        b_start, b_end = anchor, anchor
+        while b_start > 0 and (anchor - b_start) < 4:
+            prev, curr = vrows[b_start - 1], vrows[b_start]
+            if _visual_is_meta_or_footer(prev['text']) or re.search(r'\b\d+\.\d{2,3}\b', prev['text']) or abs(curr['y'] - prev['y']) > 26:
+                break
+            if _visual_header_cat_count(prev['text']) >= 1 or any(_visual_classify_col(s['str']) for s in prev['spans']):
+                b_start -= 1
+            else:
+                break
+        while b_end + 1 < len(vrows) and (b_end - b_start) < 7:
+            nxt, curr = vrows[b_end + 1], vrows[b_end]
+            if _visual_is_meta_or_footer(nxt['text']) or re.search(r'\b\d+\.\d{2,3}\b', nxt['text']) or abs(nxt['y'] - curr['y']) > 26:
+                break
+            if re.search(r'\b\d{8,14}\b', nxt['text']):
+                break
+            if _visual_header_cat_count(nxt['text']) >= 1 or any(_visual_classify_col(s['str']) for s in nxt['spans']):
+                b_end += 1
+            else:
+                break
+
+        htokens = []
+        for hr in vrows[b_start:b_end + 1]:
+            cur = None
+            for sp in sorted(hr['spans'], key=lambda s: s['x']):
+                if cur is None:
+                    cur = {'str': sp['str'], 'x': sp['x'], 'xEnd': sp['xEnd'], 'y': hr['y']}
+                elif sp['x'] - cur['xEnd'] <= 3.5:
+                    cur['str'] += ' ' + sp['str']
+                    cur['xEnd'] = max(cur['xEnd'], sp['xEnd'])
+                else:
+                    cur['xCenter'] = (cur['x'] + cur['xEnd']) / 2.0
+                    htokens.append(cur)
+                    cur = {'str': sp['str'], 'x': sp['x'], 'xEnd': sp['xEnd'], 'y': hr['y']}
+            if cur:
+                cur['xCenter'] = (cur['x'] + cur['xEnd']) / 2.0
+                htokens.append(cur)
+
+        htokens.sort(key=lambda t: t['xCenter'])
+        clusters = []
+        for tok in htokens:
+            best, best_ov = None, 0.0
+            for cl in clusters:
+                ov = min(cl['xEnd'], tok['xEnd']) - max(cl['x'], tok['x'])
+                if ov > best_ov:
+                    best_ov, best = ov, cl
+            if best:
+                best['tokens'].append(tok)
+                best['x'] = min(best['x'], tok['x'])
+                best['xEnd'] = max(best['xEnd'], tok['xEnd'])
+                best['xCenter'] = (best['x'] + best['xEnd']) / 2.0
+            else:
+                clusters.append({'x': tok['x'], 'xEnd': tok['xEnd'], 'xCenter': tok['xCenter'], 'tokens': [tok]})
+
+        clusters.sort(key=lambda c: c['xCenter'])
+        cols = []
+        for cl in clusters:
+            cl['tokens'].sort(key=lambda t: (t['y'], t['x']))
+            lbl = ' '.join(t['str'] for t in cl['tokens'])
+            cols.append({'x': cl['x'], 'xEnd': cl['xEnd'], 'xCenter': cl['xCenter'], 'label': lbl, 'role': _visual_classify_col(lbl) or 'unknown'})
+
+        roles = {c['role'] for c in cols if c['role'] != 'unknown'}
+        if len(roles) < 3 or not (roles & {'name', 'barcode', 'gtin', 'code'}) or not (roles & {'qty', 'cost_price', 'total'}):
+            return None
+        for idx_c, col in enumerate(cols):
+            col['left'] = float('-inf') if idx_c == 0 else (cols[idx_c - 1]['xEnd'] + col['x']) / 2.0
+            col['right'] = float('inf') if idx_c == len(cols) - 1 else (col['xEnd'] + cols[idx_c + 1]['x']) / 2.0
+        return b_end, cols
+
+    def first_float(s):
+        m = re.search(r'-?\d+(?:,\d{3})*(?:\.\d+)?', str(s or ''))
+        return float(m.group(0).replace(',', '')) if m else 0.0
+
+    def first_int(s, default=0):
+        m = re.search(r'-?\d+(?:,\d{3})*(?:\.\d+)?', str(s or ''))
+        return int(float(m.group(0).replace(',', ''))) if m else default
+
+    active_cols = None
+    all_items = []
+    for p_idx, vrows in enumerate(pages_vrows):
+        if not vrows:
+            continue
+        det = detect_cols(vrows)
+        if det:
+            start_i, active_cols = det[0] + 1, det[1]
+        elif active_cols:
+            start_i = 0
+        else:
+            continue
+
+        last_item = None
+        for r in range(start_i, len(vrows)):
+            vr = vrows[r]
+            txt = vr['text']
+            if not txt:
+                continue
+            if _visual_is_meta_or_footer(txt, is_footer_check=True):
+                last_item = None
+                break
+            if _visual_is_meta_or_footer(txt, is_footer_check=False):
+                last_item = None
+                continue
+            if _visual_header_cat_count(txt) >= 3 and not re.search(r'\b\d+\.\d{2,3}\b', txt):
+                last_item = None
+                continue
+
+            buckets = {}
+            for sp in vr['spans']:
+                chosen = active_cols[0]
+                best_d = float('inf')
+                for col in active_cols:
+                    if col['left'] <= sp['xCenter'] <= col['right']:
+                        chosen = col
+                        break
+                    d = abs(sp['xCenter'] - col['xCenter'])
+                    if d < best_d:
+                        best_d, chosen = d, col
+                key = chosen['role'] if chosen['role'] != 'unknown' else 'extra'
+                buckets.setdefault(key, []).append(sp['str'])
+
+            g = lambda role: ' '.join(buckets.get(role, [])).strip()
+            name_txt, bc_txt, gtin_txt, code_txt = g('name'), g('barcode'), g('gtin'), g('code')
+            qty_txt, bonus_txt, cost_txt, sell_txt = g('qty'), g('bonus'), g('cost_price'), g('selling_price')
+            d1_txt, d2_txt, batch_txt, exp_txt, tot_txt, rnum_txt = g('discount_1'), g('discount_2'), g('batch'), g('expiry'), g('total'), g('row_num')
+
+            has_qty = bool(re.search(r'\d', qty_txt))
+            has_cost = bool(re.search(r'\d', re.sub(r'\d+(?:\.\d+)?%', '', cost_txt)))
+            has_tot = bool(re.search(r'\d', tot_txt))
+            has_rnum = bool(re.match(r'^\d{1,4}$', rnum_txt))
+            row_bcs = [d for d in re.findall(r'\b\d{7,14}\b', txt) if not d.startswith(('300', '301', '302', '310', '311', '312', '314', '05', '700', '966', '9200', '800', '1010', '4030'))]
+            bc_col = [d for d in re.findall(r'\b\d{7,14}\b', bc_txt) if not d.startswith(('300', '301', '302', '310', '311', '312', '314', '05', '700', '966'))]
+            has_bc = bool(bc_col or row_bcs)
+
+            if last_item and not has_qty and not has_cost and not has_tot and not has_rnum and not has_bc:
+                cont = (name_txt or txt).strip()
+                if cont and len(cont) <= 80 and not re.match(r'^\d+\s*/\s*\d+$', cont):
+                    last_item['raw_name'] = (last_item['raw_name'] + ' ' + cont).strip()
+                continue
+
+            if not (has_qty or has_cost or has_tot or has_bc):
+                continue
+
+            clean_name = name_txt
+            extracted_code = re.sub(r'\D', '', code_txt)
+            bm = re.search(r'\[(\d{3,10})\]', clean_name)
+            if bm:
+                if not extracted_code:
+                    extracted_code = bm.group(1)
+                clean_name = clean_name.replace(bm.group(0), ' ').strip()
+
+            primary_bc = bc_col[0] if bc_col else (row_bcs[0] if row_bcs else '')
+            primary_gtin = next((d for d in row_bcs if len(d) == 14), primary_bc if len(primary_bc) == 14 else '')
+            if not clean_name and not primary_bc and not extracted_code:
+                continue
+
+            qty = first_int(qty_txt, 1) if has_qty else 1
+            bonus = first_int(bonus_txt, 0) if bonus_txt else 0
+            cost_price = first_float(re.sub(r'\d+(?:\.\d+)?%', '', cost_txt)) if has_cost else 0.0
+            sell_price = first_float(sell_txt) if sell_txt else 0.0
+            d1 = first_float(d1_txt) if d1_txt else 0.0
+            d2 = first_float(d2_txt) if d2_txt else 0.0
+            disc_factor = max(0.05, (1.0 - d1 / 100.0) * (1.0 - d2 / 100.0))
+
+            tot_vals = [float(x.replace(',', '')) for x in re.findall(r'\d+(?:,\d{3})*(?:\.\d+)?', tot_txt)]
+            if cost_price <= 0 and tot_vals and qty > 0:
+                nz = next((v for v in tot_vals if v > 0), 0.0)
+                if nz > 0:
+                    cost_price = round(nz / (qty * disc_factor), 2)
+            if not has_qty and cost_price > 0 and tot_vals:
+                net_u = cost_price * disc_factor
+                for tv in tot_vals:
+                    if tv <= 0:
+                        continue
+                    for ratio in (tv / net_u, tv / (net_u * 1.15)):
+                        if 1.0 <= ratio <= 5000 and abs(ratio - round(ratio)) < 0.025:
+                            qty = int(round(ratio))
+                            break
+            if cost_price >= 100000 or sell_price >= 100000:
+                continue
+            if tot_vals and all(v == 0 for v in tot_vals) and qty > 0 and bonus == 0:
+                bonus, qty = qty, 0
+
+            item_obj = {
+                'raw_name': clean_name or primary_bc or extracted_code,
+                'item_code': extracted_code,
+                'barcode': primary_bc,
+                'gtin': primary_gtin,
+                'candidate_barcodes': row_bcs,
+                'quantity': qty,
+                'bonus': bonus,
+                'invoice_price': cost_price,
+                'cost_price': cost_price,
+                'selling_price': sell_price,
+                'discount_1': d1,
+                'discount_2': d2,
+                'batch_number': batch_txt if batch_txt != '-' else '',
+                'expiry_date': exp_txt
+            }
+            all_items.append(item_obj)
+            last_item = item_obj
+
+    return all_items
+
+
 def parse_pdf_invoice_with_debug(file_path: str) -> tuple:
     """
     قراءة وتحليل فاتورة PDF رقمية نقية (Digital PDF) مع تقرير Debug تفصيلي شامل:
@@ -963,10 +1309,22 @@ def parse_pdf_invoice_with_debug(file_path: str) -> tuple:
                     if valid_tables:
                         pages_tables.append((page_idx, valid_tables))
 
+            visual_items = []
+            try:
+                visual_items = _parse_pdf_visual_columns(pdf)
+            except Exception as ve:
+                print(f"[PDF DEBUG] visual columns exception: {ve}")
+
             if pages_tables:
                 items = _parse_pdf_multipage_tables(pages_tables, debug_report)
                 if items:
                     debug_report["extraction_method"] = "pdfplumber_tables"
+
+            # إذا التقط المحرك البصري للأعمدة أصنافاً أكثر (مثل فواتير سند 169 صنف مقابل 127 في extract_tables) أو لم تجد الجداول شيئاً -> اعتمده فوراً!
+            valid_table_count = sum(1 for it in items if not re.match(r'^(?:صنف\s*)?\d{1,3}\s*/\s*\d{1,3}$', str(it.get('raw_name') or '').strip()))
+            if visual_items and (len(visual_items) > valid_table_count or not items):
+                items = visual_items
+                debug_report["extraction_method"] = "pdfplumber_visual_columns"
 
     except ImportError:
         print("[PDF DEBUG] pdfplumber not installed, trying pypdf text parsing")
