@@ -100,6 +100,11 @@ def parse_multipart(body_bytes: bytes, boundary: bytes):
     return fields, files
 
 class AppRequestHandler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def address_string(self):
+        # منع البحث العكسي DNS الذي يسبب بطئاً على ويندوز
+        return self.client_address[0]
 
     def end_headers(self):
         # إتاحة CORS للأجهزة والشبكة المحلية
@@ -110,6 +115,7 @@ class AppRequestHandler(BaseHTTPRequestHandler):
 
     def do_OPTIONS(self):
         self.send_response(200)
+        self.send_header('Content-Length', '0')
         self.end_headers()
 
     def send_json(self, data, status=200):
@@ -138,9 +144,21 @@ class AppRequestHandler(BaseHTTPRequestHandler):
         path = parsed.path
         params = parse_qs(parsed.query)
 
+        # 0. استجابة فورية لأيقونة المتصفح لتجنب طلبات 404 المتكررة
+        if path == '/favicon.ico':
+            self.send_response(204)
+            self.send_header('Content-Length', '0')
+            self.send_header('Cache-Control', 'public, max-age=86400')
+            self.end_headers()
+            return
+
         # 1. إحصائيات النظام
         if path == '/api/stats':
-            self.send_json(get_stats())
+            self.send_json({
+                "products_count": len(matcher.products),
+                "aliases_count": len(matcher.aliases),
+                "invoices_count": 0
+            })
             return
 
         # 1.1 تحميل مباشر لملف الإكسيل المصدر الأخير
@@ -166,64 +184,12 @@ class AppRequestHandler(BaseHTTPRequestHandler):
             self.wfile.write(xlsx_bytes)
             return
 
-        # 2. استعراض وبحث الأصناف (شامل الكود، GTIN، الباركود، الاسمين العربي والانجليزي، والفئة)
+        # 2. استعراض وبحث الأصناف (من الذاكرة مباشرة بسرعة فائقة)
         if path == '/api/catalog/products':
             q = params.get('query', [''])[0].strip()
-            limit_str = params.get('limit', ['200'])[0]
-            limit = int(limit_str) if limit_str.isdigit() else 200
-            products = get_all_products()
-            if q:
-                norm_q = normalize_arabic(q)
-                norm_en_q = normalize_english(q)
-                q_lower = q.lower()
-                q_digits = re.sub(r'\D', '', q)
-                tokens_ar = norm_q.split()
-                tokens_en = norm_en_q.split()
-
-                filtered = []
-                for p in products:
-                    code_str = str(p.get("code", "")).lower()
-                    gtin_str = str(p.get("gtin", "")).lower()
-                    barcode_str = str(p.get("barcode", "")).lower()
-                    name_str = str(p.get("name", "")).lower()
-                    name_ar_str = str(p.get("name_ar", "")).lower()
-                    name_en_str = str(p.get("name_en", "")).lower()
-                    norm_ar = str(p.get("normalized_name_ar") or p.get("normalized_name", "")).lower()
-                    norm_en = str(p.get("normalized_name_en", "")).lower()
-                    cat_str = str(p.get("category", "")).lower()
-
-                    # 1. مطابقة دقيقة بالأكواد أو GTIN أو الباركود
-                    if q_lower in code_str or q_lower in barcode_str or q_lower in gtin_str:
-                        filtered.append(p)
-                        continue
-                    if q_digits and len(q_digits) >= 2 and (q_digits in code_str or q_digits in barcode_str or q_digits in gtin_str):
-                        filtered.append(p)
-                        continue
-
-                    # 2. مطابقة بالاسم العربي أو الإنجليزي
-                    if norm_q and (norm_q in norm_ar or norm_q in name_ar_str or norm_q in name_str):
-                        filtered.append(p)
-                        continue
-                    if norm_en_q and (norm_en_q in norm_en or norm_en_q in name_en_str or norm_en_q in name_str):
-                        filtered.append(p)
-                        continue
-
-                    # 3. مطابقة الكلمات المتعددة (Tokens)
-                    if tokens_ar and all(t in norm_ar or t in name_ar_str or t in name_str for t in tokens_ar):
-                        filtered.append(p)
-                        continue
-                    if tokens_en and all(t in norm_en or t in name_en_str or t in name_str for t in tokens_en):
-                        filtered.append(p)
-                        continue
-
-                    # 4. مطابقة التصنيف
-                    if q_lower in cat_str:
-                        filtered.append(p)
-                        continue
-
-                products = filtered
-
-            self.send_json(products[:limit])
+            limit_str = params.get('limit', ['100'])[0]
+            limit = int(limit_str) if limit_str.isdigit() else 100
+            self.send_json(matcher.list_products(q, limit))
             return
 
         # 2.ب عرض كرت الصنف بالتفصيل مع مسمياته
@@ -317,61 +283,10 @@ class AppRequestHandler(BaseHTTPRequestHandler):
                 self.wfile.write(data_bytes)
                 return
 
-        # 3. بحث سريع لقائمة الإكمال التلقائي والبحث المباشر في كرت الصنف
+        # 3. بحث سريع لقائمة الإكمال التلقائي والبحث المباشر في كرت الصنف (من الذاكرة مباشرة)
         if path == '/api/catalog/search':
             q = params.get('q', [''])[0].strip()
-            if not q:
-                self.send_json([])
-                return
-            norm_q = normalize_arabic(q)
-            norm_en_q = normalize_english(q)
-            q_lower = q.lower()
-            q_digits = re.sub(r'\D', '', q)
-            products = get_all_products()
-            results = []
-            for p in products:
-                score = 0
-                code_str = str(p.get("code", "")).lower()
-                gtin_str = str(p.get("gtin", "")).lower()
-                barcode_str = str(p.get("barcode", "")).lower()
-                name_ar_str = str(p.get("name_ar", "")).lower()
-                name_en_str = str(p.get("name_en", "")).lower()
-                norm_ar = str(p.get("normalized_name_ar") or p.get("normalized_name", "")).lower()
-                norm_en = str(p.get("normalized_name_en", "")).lower()
-                primary_name = p.get("name_ar") or p.get("name") or p.get("name_en", "")
-
-                if q_lower == code_str or q_lower == barcode_str or q_lower == gtin_str:
-                    score = 100
-                elif q_digits and (q_digits == gtin_str or q_digits == barcode_str or q_digits == code_str):
-                    score = 100
-                elif q_lower in code_str or q_lower in barcode_str or q_lower in gtin_str:
-                    score = 95
-                elif q_digits and len(q_digits) >= 3 and (q_digits in gtin_str or q_digits in barcode_str or q_digits in code_str):
-                    score = 95
-                elif norm_q and norm_q in norm_ar:
-                    score = 90
-                elif norm_en_q and norm_en_q in norm_en:
-                    score = 85
-                elif any(part in norm_ar for part in norm_q.split()):
-                    score = 70
-                elif any(part in norm_en for part in norm_en_q.split()):
-                    score = 65
-
-                if score > 0:
-                    results.append({
-                        "code": p["code"],
-                        "gtin": p.get("gtin", ""),
-                        "barcode": p.get("barcode", ""),
-                        "name": primary_name,
-                        "name_ar": p.get("name_ar", ""),
-                        "name_en": p.get("name_en", ""),
-                        "selling_price": p.get("selling_price", 0.0),
-                        "cost_price": p.get("cost_price", 0.0),
-                        "category": p.get("category", ""),
-                        "score": score
-                    })
-            results.sort(key=lambda x: x["score"], reverse=True)
-            self.send_json(results[:25])
+            self.send_json(matcher.search_products(q, 25))
             return
 
         # 4. خدمة ملفات الواجهة (Frontend Static Files)
@@ -410,9 +325,12 @@ class AppRequestHandler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(content)
         else:
+            not_found = b"404 Not Found"
             self.send_response(404)
+            self.send_header('Content-Type', 'text/plain; charset=utf-8')
+            self.send_header('Content-Length', str(len(not_found)))
             self.end_headers()
-            self.wfile.write(b"404 Not Found")
+            self.wfile.write(not_found)
 
     def do_POST(self):
         parsed = urlparse(self.path)
@@ -1230,6 +1148,7 @@ class AppRequestHandler(BaseHTTPRequestHandler):
                 return
 
         self.send_response(404)
+        self.send_header('Content-Length', '0')
         self.end_headers()
 
 def run_server(port=8080):
@@ -1242,7 +1161,7 @@ def run_server(port=8080):
     httpd.serve_forever()
 
 if __name__ == '__main__':
-    port = 8080
+    port = int(os.environ.get('PORT', '8080'))
     if len(sys.argv) > 1 and sys.argv[1].isdigit():
         port = int(sys.argv[1])
     run_server(port)

@@ -1,0 +1,10 @@
+services:
+  - type: web
+    name: smart-invoice-matcher
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: python -m backend.server
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.0

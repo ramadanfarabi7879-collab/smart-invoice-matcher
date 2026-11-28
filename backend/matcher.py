@@ -110,7 +110,22 @@ class SmartMatcher:
 
         # بناء فهرس معكوس سريع للكلمات لتسريع المطابقة 500 ضعف
         self.token_to_indices = {}
+        self.search_entries = []
         for idx, (cat_ar, cat_en, p) in enumerate(self.catalog_names):
+            code_l = str(p.get("code") or "").lower()
+            gtin_l = str(p.get("gtin") or "").lower()
+            barcode_l = str(p.get("barcode") or "").lower()
+            name_ar_l = str(p.get("name_ar") or "").lower()
+            name_en_l = str(p.get("name_en") or "").lower()
+            name_l = str(p.get("name") or "").lower()
+            norm_ar_l = (cat_ar or str(p.get("normalized_name") or "")).lower()
+            norm_en_l = cat_en.lower()
+            cat_l = str(p.get("category") or "").lower()
+            self.search_entries.append((
+                code_l, gtin_l, barcode_l, name_ar_l, name_en_l,
+                name_l, norm_ar_l, norm_en_l, cat_l, p
+            ))
+
             tokens = set(re.findall(r'[a-zA-Z0-9\u0600-\u06FF]+', cat_ar + " " + cat_en))
             for tok in tokens:
                 t_lower = tok.lower()
@@ -118,6 +133,121 @@ class SmartMatcher:
                     if t_lower not in self.token_to_indices:
                         self.token_to_indices[t_lower] = []
                     self.token_to_indices[t_lower].append(idx)
+
+    def list_products(self, q: str = "", limit: int = 100) -> List[Dict[str, Any]]:
+        """استعراض وبحث فائق السرعة في الذاكرة (بدون إعادة قراءة SQLite في كل طلب)"""
+        q = (q or "").strip()
+        if not q:
+            return self.products[:limit]
+
+        norm_q = normalize_arabic(q)
+        norm_en_q = normalize_english(q)
+        q_lower = q.lower()
+        q_digits = re.sub(r'\D', '', q)
+        has_digits = len(q_digits) >= 2
+        tokens_ar = norm_q.split() if norm_q else []
+        tokens_en = norm_en_q.split() if norm_en_q else []
+        multi_ar = len(tokens_ar) > 1
+        multi_en = len(tokens_en) > 1
+
+        filtered = []
+        for (code_str, gtin_str, barcode_str, name_ar_str, name_en_str,
+             name_str, norm_ar, norm_en, cat_str, p) in self.search_entries:
+            if (q_lower in code_str or q_lower in barcode_str or q_lower in gtin_str):
+                filtered.append(p)
+            elif has_digits and (q_digits in code_str or q_digits in barcode_str or q_digits in gtin_str):
+                filtered.append(p)
+            elif norm_q and (norm_q in norm_ar or norm_q in name_ar_str or norm_q in name_str):
+                filtered.append(p)
+            elif norm_en_q and (norm_en_q in norm_en or norm_en_q in name_en_str or norm_en_q in name_str):
+                filtered.append(p)
+            elif multi_ar and all(t in norm_ar or t in name_ar_str or t in name_str for t in tokens_ar):
+                filtered.append(p)
+            elif multi_en and all(t in norm_en or t in name_en_str or t in name_str for t in tokens_en):
+                filtered.append(p)
+            elif q_lower in cat_str:
+                filtered.append(p)
+            else:
+                continue
+
+            if len(filtered) >= limit:
+                break
+
+        return filtered
+
+    def search_products(self, q: str, limit: int = 25) -> List[Dict[str, Any]]:
+        """بحث فوري للإكمال التلقائي وكرت الصنف من الذاكرة مباشرة"""
+        q = (q or "").strip()
+        if not q:
+            return []
+
+        norm_q = normalize_arabic(q)
+        norm_en_q = normalize_english(q)
+        q_lower = q.lower()
+        q_digits = re.sub(r'\D', '', q)
+        has_digits3 = len(q_digits) >= 3
+        parts_ar = [pt for pt in norm_q.split() if len(pt) >= 2] if norm_q else []
+        parts_en = [pt for pt in norm_en_q.split() if len(pt) >= 2] if norm_en_q else []
+
+        exact_hits = []
+        high_hits = []
+        med_hits = []
+        low_hits = []
+
+        for (code_str, gtin_str, barcode_str, name_ar_str, name_en_str,
+             name_str, norm_ar, norm_en, cat_str, p) in self.search_entries:
+            score = 0
+            if q_lower == code_str or q_lower == barcode_str or q_lower == gtin_str:
+                score = 100
+            elif q_digits and (q_digits == gtin_str or q_digits == barcode_str or q_digits == code_str):
+                score = 100
+            elif q_lower in code_str or q_lower in barcode_str or q_lower in gtin_str:
+                score = 95
+            elif has_digits3 and (q_digits in gtin_str or q_digits in barcode_str or q_digits in code_str):
+                score = 95
+            elif norm_q and norm_q in norm_ar:
+                score = 90
+            elif norm_en_q and norm_en_q in norm_en:
+                score = 85
+            elif parts_ar and all(part in norm_ar for part in parts_ar):
+                score = 80
+            elif parts_en and all(part in norm_en for part in parts_en):
+                score = 78
+            elif parts_ar and len(low_hits) < 40 and any(part in norm_ar for part in parts_ar):
+                score = 70
+            elif parts_en and len(low_hits) < 40 and any(part in norm_en for part in parts_en):
+                score = 65
+
+            if score == 0:
+                continue
+
+            primary_name = p.get("name_ar") or p.get("name") or p.get("name_en", "")
+            entry = {
+                "code": p["code"],
+                "gtin": p.get("gtin", ""),
+                "barcode": p.get("barcode", ""),
+                "name": primary_name,
+                "name_ar": p.get("name_ar", ""),
+                "name_en": p.get("name_en", ""),
+                "selling_price": p.get("selling_price", 0.0),
+                "cost_price": p.get("cost_price", 0.0),
+                "category": p.get("category", ""),
+                "score": score
+            }
+            if score >= 95:
+                exact_hits.append(entry)
+                if len(exact_hits) >= limit:
+                    break
+            elif score >= 85:
+                high_hits.append(entry)
+            elif score >= 78:
+                med_hits.append(entry)
+            else:
+                low_hits.append(entry)
+
+        combined = exact_hits + high_hits + med_hits + low_hits
+        combined.sort(key=lambda x: x["score"], reverse=True)
+        return combined[:limit]
 
     def match_item(self, item: Dict[str, Any]) -> Dict[str, Any]:
         """

@@ -1264,9 +1264,12 @@ function attachTableEvents() {
 
             debounceTimer = setTimeout(async () => {
 
+                if (window._inlineSearchAbort) window._inlineSearchAbort.abort();
+                window._inlineSearchAbort = new AbortController();
+
                 try {
 
-                    const res = await fetch(`/api/catalog/search?q=${encodeURIComponent(query)}`);
+                    const res = await fetch(`/api/catalog/search?q=${encodeURIComponent(query)}`, { signal: window._inlineSearchAbort.signal });
 
                     const results = await res.json();
 
@@ -1274,11 +1277,11 @@ function attachTableEvents() {
 
                 } catch (err) {
 
-                    console.error("خطأ في البحث:", err);
+                    if (err.name !== 'AbortError') console.error("خطأ في البحث:", err);
 
                 }
 
-            }, 200);
+            }, 250);
 
         });
 
@@ -1832,7 +1835,7 @@ function setupCatalogManagement() {
 
             loadCatalogTable(val);
 
-        }, 150);
+        }, 250);
 
     });
 
@@ -1904,12 +1907,15 @@ async function loadCatalogTable(query = '') {
 
 
 
+    if (window._catalogTableAbort) window._catalogTableAbort.abort();
+    window._catalogTableAbort = new AbortController();
+
     try {
 
-        const fetchLimit = query ? 200 : 100;
+        const fetchLimit = query ? 150 : 100;
         const url = `/api/catalog/products?query=${encodeURIComponent(query)}&limit=${fetchLimit}`;
 
-        const res = await fetch(url);
+        const res = await fetch(url, { signal: window._catalogTableAbort.signal });
 
         const products = await res.json();
 
@@ -2060,6 +2066,8 @@ async function loadCatalogTable(query = '') {
 
 
     } catch (err) {
+
+        if (err.name === 'AbortError') return;
 
         loading.classList.add('hidden');
 
@@ -2433,9 +2441,12 @@ function setupProductModal() {
 
             searchDebounce = setTimeout(async () => {
 
+                if (window._modalSearchAbort) window._modalSearchAbort.abort();
+                window._modalSearchAbort = new AbortController();
+
                 try {
 
-                    const res = await fetch(`/api/catalog/search?q=${encodeURIComponent(query)}`);
+                    const res = await fetch(`/api/catalog/search?q=${encodeURIComponent(query)}`, { signal: window._modalSearchAbort.signal });
 
                     const results = await res.json();
 
@@ -2443,11 +2454,11 @@ function setupProductModal() {
 
                 } catch (err) {
 
-                    console.error("خطأ في البحث:", err);
+                    if (err.name !== 'AbortError') console.error("خطأ في البحث:", err);
 
                 }
 
-            }, 120);
+            }, 250);
 
         });
 
