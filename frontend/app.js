@@ -3476,8 +3476,9 @@ function setupExportHandlers() {
 
 
 
-            // رابط التحميل المباشر عبر بروتوكول HTTP مع حفظ الاسم العربي بالكامل
-            const downloadUrl = `/api/export/latest.xlsx?name=${encodeURIComponent(defaultFilename)}`;
+            // رابط التحميل المباشر (يدعم وضع المتصفح الساكن على GitHub Pages والخادم المحلي)
+            const staticBlobUrl = res.headers.get('X-Static-Blob-Url');
+            const downloadUrl = staticBlobUrl || `/api/export/latest.xlsx?name=${encodeURIComponent(defaultFilename)}`;
 
             const a = document.createElement('a');
             a.style.display = 'none';
