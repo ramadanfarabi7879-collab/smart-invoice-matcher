@@ -1387,6 +1387,7 @@
                 const disc1 = disc1Txt ? parseFloatSafe(disc1Txt) : 0;
                 const disc2 = disc2Txt ? parseFloatSafe(disc2Txt) : 0;
 
+                const numericColsText = [qtyTxt, bonusTxt, costTxt, sellTxt, disc1Txt, disc2Txt, totalTxt, getColText('extra')].filter(Boolean).join(' ');
                 const resolved = resolveAccountingRow({
                     qty: initQty,
                     hasQtyCol: Boolean(hasQtyNum),
@@ -1398,7 +1399,7 @@
                     disc1,
                     disc2,
                     totalTxt,
-                    rowText,
+                    rowText: numericColsText,
                     excludeNums: [extractedCode, primaryBc, primaryGtin, rowNumTxt]
                 });
 
