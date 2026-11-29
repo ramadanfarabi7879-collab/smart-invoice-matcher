@@ -1295,6 +1295,9 @@ def _parse_pdf_visual_columns(pdf) -> List[Dict[str, Any]]:
                 ok_sw, e_sw = _matches_tot(bonus, cost_price, tot_vals)
                 if ok_sw and not ok_as and e_sw < e_as * 0.35:
                     qty, bonus = bonus, qty
+            # قاعدة ثابتة: السعر في الفاتورة هو سعر التكلفة (إذا لم يوجد عمود تكلفة منفصل نأخذ سعر الفاتورة بعد الخصم!)
+            if cost_price <= 0 and sell_price > 0:
+                cost_price = round(sell_price * disc_factor, 2) if (d1 > 0 or d2 > 0) else sell_price
             if cost_price >= 100000 or sell_price >= 100000:
                 continue
             if tot_vals and all(v == 0 for v in tot_vals) and qty > 0 and bonus == 0:

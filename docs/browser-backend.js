@@ -589,9 +589,27 @@
         else if (invEffectiveCost > 0) sellingPrice = invEffectiveCost;
 
         let costPrice = 0;
+        const d1 = parseFloatSafe(item.discount_1 ?? item.discount_percent);
+        const d2 = parseFloatSafe(item.discount_2);
+        const discFactor = Math.max(0.05, (1 - d1 / 100) * (1 - d2 / 100));
         if (invEffectiveCost > 0) costPrice = invEffectiveCost;
         else if (invPrice > 0) costPrice = invPrice;
-        else if (matched && parseFloatSafe(matched.cost_price) > 0) costPrice = parseFloatSafe(matched.cost_price);
+        else if (invSelling > 0) {
+            // قاعدة ثابتة: السعر الموجود في الفاتورة هو سعر التكلفة (مع تطبيق الخصم إن وُجد)
+            costPrice = (d1 > 0 || d2 > 0) ? Number((invSelling * discFactor).toFixed(2)) : invSelling;
+        } else if (item._subDiscAmt > 0 && sellingPrice > item._subDiscAmt) {
+            costPrice = Number((sellingPrice - item._subDiscAmt).toFixed(2));
+        } else if (sellingPrice > 0 && (d1 > 0 || d2 > 0)) {
+            costPrice = Number((sellingPrice * discFactor).toFixed(2));
+        } else if (matched && parseFloatSafe(matched.cost_price) > 0) {
+            costPrice = parseFloatSafe(matched.cost_price);
+        }
+        // صمام أمان محاسبي للفواتير المصورة: لو كان السعر المستخرج من OCR أكبر بكثير من سعر بيع الصنف وكان لدينا خصم أو قيمة خصم على السطر -> استخدم السعر الصافي الصحيح!
+        if (item._subDiscAmt > 0 && sellingPrice > item._subDiscAmt && (costPrice <= 0 || costPrice > sellingPrice * 1.12)) {
+            costPrice = Number((sellingPrice - item._subDiscAmt).toFixed(2));
+        } else if (sellingPrice > 0 && d1 > 0 && d1 < 95 && costPrice > sellingPrice * 1.12) {
+            costPrice = Number((sellingPrice * discFactor).toFixed(2));
+        }
 
         let bVal = parseIntSafe(item.bonus, 0);
         let qVal = (item.quantity !== undefined && item.quantity !== null && String(item.quantity).trim() !== '')
@@ -600,9 +618,6 @@
 
         if (bVal === 0 && qVal <= 0) qVal = 1;
         if (qVal === 0 && bVal <= 0) bVal = 1;
-
-        const d1 = parseFloatSafe(item.discount_1 ?? item.discount_percent);
-        const d2 = parseFloatSafe(item.discount_2);
 
         return {
             raw_name: item.raw_name || '',
@@ -1488,14 +1503,14 @@
 
                 // هل هذا السطر هو سطر تفاصيل فرعي (باركود / باتش / صلاحية فقط تحت الصنف السابق)؟
                 if (lastItem && !hasQtyNum && !hasCostNum && !hasTotalNum && !hasRowNum) {
+                    const subExt = extractDateAndBatch(rowText, [lastItem.item_code, lastItem.barcode, lastItem.gtin]);
+                    if (subExt.expiry && !lastItem.expiry_date) lastItem.expiry_date = subExt.expiry;
+                    if (subExt.batch && !lastItem.batch_number) lastItem.batch_number = subExt.batch;
                     if (hasAnyBarcode && !nameTxt) {
                         const bcVal = bcFromCol[0] || rowBarcodes[0] || '';
                         const gtinVal = gtinFromCol[0] || rowBarcodes.find(x => x.length === 14) || '';
                         if (bcVal && !lastItem.barcode) lastItem.barcode = bcVal;
                         if (gtinVal && !lastItem.gtin) lastItem.gtin = gtinVal;
-                        const { expiry, batch } = extractDateAndBatch(rowText.replace(bcVal, ' '));
-                        if (expiry && !lastItem.expiry_date) lastItem.expiry_date = expiry;
-                        if (batch && !lastItem.batch_number) lastItem.batch_number = batch;
                         continue;
                     }
                     // هل هذا السطر تكملة لاسم الصنف السابق (مثل سطور Juleb متعددة الأسطر أو Next Global)؟
@@ -1504,7 +1519,7 @@
                         // تجاهل سطور العربي المعكوس المكررة إذا كان الصنف له اسم إنجليزي واضح + كود (مثل Juleb)
                         const isPureArabic = /^[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF\s0-9.,\-/]+$/.test(contText);
                         const lastHasEnglish = /[A-Za-z]{3,}/.test(lastItem.raw_name || '');
-                        if (contText.length <= 75 && !(isPureArabic && lastHasEnglish && lastItem.item_code)) {
+                        if (contText.length <= 75 && !(isPureArabic && lastHasEnglish && lastItem.item_code) && !subExt.expiry) {
                             lastItem.raw_name = (lastItem.raw_name + ' ' + contText).replace(/\s+/g, ' ').trim();
                         }
                         continue;
@@ -1558,7 +1573,12 @@
 
                 const qty = resolved.qty;
                 const bonus = resolved.bonus;
-                const costPrice = resolved.costPrice;
+                // قاعدة ثابتة: السعر في الفاتورة هو سعر التكلفة دائماً (إذا لم يوجد عمود تكلفة منفصل نأخذ سعر الفاتورة بعد الخصم!)
+                let costPrice = resolved.costPrice;
+                if (costPrice <= 0 && sellPrice > 0) {
+                    const df = Math.max(0.05, (1 - disc1 / 100) * (1 - disc2 / 100));
+                    costPrice = (disc1 > 0 || disc2 > 0) ? Number((sellPrice * df).toFixed(2)) : sellPrice;
+                }
 
                 // رفض السطور الوهمية التي يكون فيها السعر أو الإجمالي رقم سجل تجاري أو رقم ضريبي (>= 100,000)
                 if (costPrice >= 100000 || sellPrice >= 100000) {
@@ -1943,16 +1963,75 @@
         return -1;
     }
 
+    // مستخرج تاريخ الصلاحية العالمي (يعمل مع أي مورد وأي صيغة تاريخ: DD/MM/YYYY, YYYY-MM-DD, MM/YYYY, MM/YY, MON-YYYY + إصلاح أخطاء OCR)
+    function parseUniversalExpiryDate(text, allowOcrRepair = false) {
+        if (!text) return '';
+        const cleaned = String(text).replace(/[|¦\[\]{}()]/g, ' ').replace(/\s+/g, ' ').trim();
+        const MON_MAP = { JAN:'01', FEB:'02', MAR:'03', APR:'04', MAY:'05', JUN:'06', JUL:'07', AUG:'08', SEP:'09', OCT:'10', NOV:'11', DEC:'12' };
+        const pad2 = n => String(n).padStart(2, '0');
+        const validDMY = (d, m, y) => {
+            const dn = Number(d), mn = Number(m), yn = Number(y);
+            return dn >= 1 && dn <= 31 && mn >= 1 && mn <= 12 && yn >= 2025 && yn <= 2036;
+        };
+
+        // 1. صيغة DD/MM/YYYY أو DD-MM-YYYY أو DD.MM.YYYY (تشمل حتى الملتصق بكود الصنف من اليسار مثل 567001/02/2028)
+        const mDMY = cleaned.match(/(0[1-9]|[12]\d|3[01])[\/\-.](0[1-9]|1[0-2])[\/\-.](202[5-9]|203[0-6])\b/);
+        if (mDMY && validDMY(mDMY[1], mDMY[2], mDMY[3])) return `${mDMY[1]}/${mDMY[2]}/${mDMY[3]}`;
+
+        // 2. صيغة YYYY-MM-DD أو YYYY/MM/DD
+        const mYMD = cleaned.match(/\b(202[5-9]|203[0-6])[\/\-.](0?[1-9]|1[0-2])[\/\-.](0?[1-9]|[12]\d|3[01])\b/);
+        if (mYMD && validDMY(mYMD[3], mYMD[2], mYMD[1])) return `${pad2(mYMD[3])}/${pad2(mYMD[2])}/${mYMD[1]}`;
+
+        // 3. صيغة شهر نصي: 31-JUL-2028 أو JUL-2028 أو OCT 2027
+        const mMon1 = cleaned.match(/\b(0?[1-9]|[12]\d|3[01])[\-\/\s]+(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)[\-\/\s]+(202[5-9]|203[0-6])\b/i);
+        if (mMon1) return `${pad2(mMon1[1])}/${MON_MAP[mMon1[2].toUpperCase()]}/${mMon1[3]}`;
+        const mMon2 = cleaned.match(/\b(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)[\-\/\s]+(202[5-9]|203[0-6]|2[5-9]|3[0-6])\b/i);
+        if (mMon2) {
+            const yr = mMon2[2].length === 2 ? ('20' + mMon2[2]) : mMon2[2];
+            return `${MON_MAP[mMon2[1].toUpperCase()]}/${yr}`;
+        }
+
+        // 4. صيغة DD/MM/YY أو MM/YYYY أو YYYY-MM أو MM/YY
+        const mDMY2 = cleaned.match(/\b(0?[1-9]|[12]\d|3[01])[\/\-.](0?[1-9]|1[0-2])[\/\-.](2[5-9]|3[0-6])\b/);
+        if (mDMY2) return `${pad2(mDMY2[1])}/${pad2(mDMY2[2])}/20${mDMY2[3]}`;
+        const mMY = cleaned.match(/\b(0?[1-9]|1[0-2])[\/\-.](202[5-9]|203[0-6])\b/);
+        if (mMY) return `${pad2(mMY[1])}/${mMY[2]}`;
+        const mYM = cleaned.match(/\b(202[5-9]|203[0-6])[\/\-.](0?[1-9]|1[0-2])\b/);
+        if (mYM) return `${pad2(mYM[2])}/${mYM[1]}`;
+        const mMY2 = cleaned.match(/\b(0[1-9]|1[0-2])[\/\-](2[5-9]|3[0-6])\b/);
+        if (mMY2) return `${mMY2[1]}/20${mMY2[2]}`;
+
+        // 5. إصلاح أخطاء المسح الضوئي OCR الشائعة في التواريخ (سقوط الفاصل '/' أو قراءته '1' أو '7' مثل 07/0712027 أو 3007/2029 أو 191102027 أو 300672028)
+        if (allowOcrRepair) {
+            const noSpaces = cleaned.replace(/\s+/g, ' ');
+            // أ. DD/MM[17]YYYY (مثل 122507/0712027 أو 26/0472028)
+            const r1 = noSpaces.match(/(0[1-9]|[12]\d|3[01])[\/\-.](0[1-9]|1[0-2])[17iIl](202[5-9]|203[0-6])/);
+            if (r1 && validDMY(r1[1], r1[2], r1[3])) return `${r1[1]}/${r1[2]}/${r1[3]}`;
+            // ب. DDMM/YYYY (مثل 2802/2029 أو 3110/2029 أو 55413107/2027)
+            const r2 = noSpaces.match(/(0[1-9]|[12]\d|3[01])(0[1-9]|1[0-2])[\/\-.](202[5-9]|203[0-6])/);
+            if (r2 && validDMY(r2[1], r2[2], r2[3])) return `${r2[1]}/${r2[2]}/${r2[3]}`;
+            // ج. DD[17]MM[17]YYYY أو DDMM[17]YYYY أو DD[17]MMYYYY (مثل 5312191102027 أو 805300672028 أو 1627210172028)
+            const r3 = noSpaces.match(/(0[1-9]|[12]\d|3[01])[17iIl]?(0[1-9]|1[0-2])[17iIl]?(202[5-9]|203[0-6])/);
+            if (r3 && validDMY(r3[1], r3[2], r3[3])) return `${r3[1]}/${r3[2]}/${r3[3]}`;
+            // د. MMYYYY الملتصق بكود مثل 5302072028 -> 07/2028
+            const r4 = noSpaces.match(/(0[1-9]|1[0-2])(202[5-9]|203[0-6])/);
+            if (r4) return `${r4[1]}/${r4[2]}`;
+        }
+        return '';
+    }
+
     function extractDateAndBatch(text, excludeTokens = []) {
-        let expiry = '';
+        const expiry = parseUniversalExpiryDate(text, false);
         let batch = '';
         let cleaned = String(text || '');
         const exclSet = new Set((excludeTokens || []).map(x => String(x || '').trim().toUpperCase()).filter(Boolean));
 
-        // 1. استخراج تاريخ الصلاحية (DD/MM/YYYY, YYYY-MM-DD, MM/YYYY, MM-YY, MON-YYYY)
-        const mDate = cleaned.match(/\b((?:20\d{2}[\/\-](?:0?[1-9]|1[0-2])(?:[\/\-](?:0?[1-9]|[12]\d|3[01]))?)|(?:(?:0?[1-9]|[12]\d|3[01])[\/\-](?:0?[1-9]|1[0-2])[\/\-](?:20)?\d{2})|(?:(?:0?[1-9]|1[0-2])[\/\-]20\d{2})|(?:(?:JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)[\-\/\s]+20\d{2}))\b/i);
+        // إزالة التاريخ المكتشف فقط من النص قبل البحث عن الباتش (بدون استبدال الأسعار العشرية مثل 6.53 أو 12.50!)
+        if (expiry) {
+            cleaned = cleaned.replace(expiry, ' ');
+        }
+        const mDate = cleaned.match(/\b((?:202[5-9]|203[0-6])[\/\-](?:0?[1-9]|1[0-2])(?:[\/\-](?:0?[1-9]|[12]\d|3[01]))?|(?:0?[1-9]|[12]\d|3[01])[\/\-](?:0?[1-9]|1[0-2])[\/\-](?:20)?(?:2[5-9]|3[0-6])|(?:0?[1-9]|1[0-2])[\/\-](?:202[5-9]|203[0-6])|(?:JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)[\-\/\s]+(?:20)?(?:2[5-9]|3[0-6]))\b/i);
         if (mDate) {
-            expiry = mDate[1];
             cleaned = cleaned.replace(mDate[0], ' ');
         }
 
@@ -2653,13 +2732,7 @@
         }
 
         function extractExpiryFromSubrow(txt) {
-            const cleaned = String(txt || '').replace(/[|¦\[\]]/g, ' ');
-            const m1 = cleaned.match(/\b((?:0?[1-9]|[12]\d|3[01])[\/\-](?:0?[1-9]|1[0-2])[\/\-]202\d)\b/);
-            if (m1) return m1[1].replace(/-/g, '/');
-            // تواريخ سقط منها الفاصل في الـ OCR مثل 31072028 أو 08072029 أو 15052028
-            const m2 = cleaned.match(/\b(0[1-9]|[12]\d|3[01])(0[1-9]|1[0-2])(202\d)\b/);
-            if (m2) return `${m2[1]}/${m2[2]}/${m2[3]}`;
-            return '';
+            return parseUniversalExpiryDate(txt, true);
         }
 
         function extractBatchFromSubrow(spans, W, excludeTokens) {
@@ -2767,14 +2840,31 @@
                             const subBatch = extractBatchFromSubrow(vRow.spans, W, [lastItem.item_code, subExp.replace(/\D/g, '')]);
                             if (subBatch && !lastItem.batch_number) lastItem.batch_number = subBatch;
 
-                            // التحقق من السعر النهائي للسطر (Final Total في أقصى اليمين x > 0.84W) لتصحيح سعر التكلفة إذا كان مفقوداً
-                            const subRight = parseScannedRightNumbers(vRow.spans.filter(s => s.xCenter >= W * 0.50), W);
-                            const finalTotTok = [...subRight].reverse().find(t => t.xr >= 0.84 && t.val > 0);
-                            if (finalTotTok && lastItem.cost_price <= 0 && lastItem.quantity > 0) {
+                            // قراءة قيمة الخصم للوحدة (DiscAmt تحت عمود الخصم 0.64W..0.81W) والإجمالي النهائي (أقصى اليمين >= 0.87W) من السطر الفرعي!
+                            const subRight = parseScannedRightNumbers(vRow.spans.filter(s => s.xCenter >= W * 0.62), W);
+                            const discAmtTok = subRight.find(t => t.xr >= 0.64 && t.xr <= 0.81 && t.val > 0 && t.val < 5000);
+                            if (discAmtTok && !lastItem._subDiscAmt) {
+                                let da = discAmtTok.val;
+                                if (!discAmtTok.hasDec && da >= 100) da = Number((da / 100).toFixed(2));
+                                lastItem._subDiscAmt = da;
+                                if (lastItem.cost_price <= 0 && lastItem.selling_price > da && da > 0) {
+                                    lastItem.cost_price = Number((lastItem.selling_price - da).toFixed(2));
+                                    lastItem.invoice_price = lastItem.cost_price;
+                                }
+                            }
+                            const finalTotTok = [...subRight].reverse().find(t => t.xr >= 0.87 && t.val > 0);
+                            if (finalTotTok && lastItem.quantity > 0) {
                                 let ft = finalTotTok.val;
                                 if (!finalTotTok.hasDec && ft >= 100) ft = Number((ft / 100).toFixed(2));
-                                lastItem.cost_price = Number((ft / lastItem.quantity).toFixed(2));
-                                lastItem.invoice_price = lastItem.cost_price;
+                                lastItem._subFinalTotal = ft;
+                                if (lastItem.cost_price <= 0) {
+                                    lastItem.cost_price = Number((ft / lastItem.quantity).toFixed(2));
+                                    lastItem.invoice_price = lastItem.cost_price;
+                                } else if (lastItem.quantity > 1 && Math.abs(lastItem.cost_price - ft) <= 0.15) {
+                                    // حماية قاعدة #4: منع بقاء الإجمالي في خانة التكلفة
+                                    lastItem.cost_price = Number((ft / lastItem.quantity).toFixed(2));
+                                    lastItem.invoice_price = lastItem.cost_price;
+                                }
                             }
                         }
                     }
@@ -2789,8 +2879,20 @@
                 if (!finalName || finalName.length < 4) finalName = candidateName;
                 if (!finalName || finalName.length < 4) continue;
 
-                // استخراج الأرقام من النصف الأيمن حسب المواقع العمودية (الكمية -> سعر الجمهور -> خصم% -> سعر الوحدة -> الإجمالي)
-                const rightNums = parseScannedRightNumbers(rightSpans, W);
+                // دمج أرقام السطر من القراءة الرئيسية + القراءة الرقمية عالية الدقة (Whitelisted Numeric Pass) لنفس ارتفاع Y!
+                const numRows = meta.numRows || [];
+                const nearNumRow = numRows.find(nr => Math.abs(nr.cy - cy) <= H * 0.014);
+                const mainRightNums = parseScannedRightNumbers(rightSpans, W);
+                const extraRightNums = nearNumRow ? parseScannedRightNumbers(nearNumRow.spans, W) : [];
+                // نفضّل الأرقام ذات الفاصلة العشرية من القراءة الرئيسية أو عالية الدقة دون تكرار نفس العمود
+                const rightNums = [...mainRightNums];
+                for (const en of extraRightNums) {
+                    const dup = rightNums.find(mn => Math.abs(mn.xr - en.xr) <= 0.035);
+                    if (!dup) rightNums.push(en);
+                    else if (!dup.hasDec && en.hasDec) Object.assign(dup, en);
+                }
+                rightNums.sort((a, b) => a.xr - b.xr);
+
                 let qty = 1;
                 let bonus = 0;
                 let pubPrice = 0;
@@ -2798,38 +2900,56 @@
                 let unitPrice = 0;
                 let lineTotal = 0;
 
-                // الكمية: أول عدد صحيح صغير في منطقة 0.44W .. 0.58W
-                const qtyTok = rightNums.find(t => t.xr >= 0.44 && t.xr <= 0.58 && !t.hasDec && t.val >= 1 && t.val <= 500);
+                const toMoney = (tok) => tok ? (tok.hasDec ? tok.val : (tok.val >= 100 ? Number((tok.val / 100).toFixed(2)) : tok.val)) : 0;
+
+                // 1. الكمية: عدد صحيح في منطقة 0.49W .. 0.595W
+                const qtyTok = rightNums.find(t => t.xr >= 0.49 && t.xr <= 0.595 && !t.hasDec && t.val >= 1 && t.val <= 500);
                 if (qtyTok) qty = Math.round(qtyTok.val);
 
-                // سعر الجمهور: 0.55W .. 0.68W
-                const pubTok = rightNums.find(t => t.xr >= 0.54 && t.xr <= 0.69 && t.val > 0 && t !== qtyTok);
-                if (pubTok) pubPrice = pubTok.hasDec ? pubTok.val : (pubTok.val >= 100 ? Number((pubTok.val / 100).toFixed(2)) : pubTok.val);
+                // 2. سعر الجمهور / السعر الأساسي: 0.585W .. 0.665W (معزول تماماً عن عمود الخصم %!)
+                const pubCands = rightNums.filter(t => t.xr >= 0.585 && t.xr <= 0.665 && t.val > 0 && t !== qtyTok);
+                const pubTok = pubCands.find(t => t.hasDec) || pubCands[0];
+                if (pubTok) pubPrice = toMoney(pubTok);
 
-                // الخصم %: 0.65W .. 0.78W (قيمة بين 1 و 90)
-                const discTok = rightNums.find(t => t.xr >= 0.64 && t.xr <= 0.78 && t.val > 0 && t.val <= 90 && t !== qtyTok && t !== pubTok);
+                // 3. الخصم %: 0.66W .. 0.74W (قيمة بين 1 و 85، لا تؤخذ أبداً كسعر تكلفة!)
+                const discTok = rightNums.find(t => t.xr >= 0.66 && t.xr <= 0.74 && t.val > 0 && t.val <= 85 && t !== qtyTok && t !== pubTok);
                 if (discTok) disc1 = discTok.val;
 
-                // سعر الوحدة (التكلفة): 0.78W .. 0.90W
-                const unitTok = rightNums.find(t => t.xr >= 0.78 && t.xr <= 0.905 && t.val > 0 && t !== discTok);
-                if (unitTok) unitPrice = unitTok.hasDec ? unitTok.val : (unitTok.val >= 100 ? Number((unitTok.val / 100).toFixed(2)) : unitTok.val);
+                // 4. سعر الوحدة الصافي (التكلفة): 0.80W .. 0.885W (معزول تماماً عن عمود الخصم % وعمود الإجمالي النهائي!)
+                const unitCands = rightNums.filter(t => t.xr >= 0.80 && t.xr <= 0.885 && t.val > 0 && t !== discTok);
+                const unitTok = unitCands.find(t => t.hasDec) || unitCands[0];
+                if (unitTok) unitPrice = toMoney(unitTok);
 
-                // الإجمالي النهائي: أقصى اليمين >= 0.88W
-                const totTok = [...rightNums].reverse().find(t => t.xr >= 0.88 && t.val > 0 && t !== unitTok);
-                if (totTok) lineTotal = totTok.hasDec ? totTok.val : (totTok.val >= 100 ? Number((totTok.val / 100).toFixed(2)) : totTok.val);
+                // 5. الإجمالي النهائي: أقصى اليمين >= 0.88W
+                const totCands = rightNums.filter(t => t.xr >= 0.88 && t.val > 0 && t !== unitTok);
+                const totTok = [...totCands].reverse().find(t => t.hasDec) || totCands[totCands.length - 1];
+                if (totTok) lineTotal = toMoney(totTok);
 
-                // تطبيق المعادلة المحاسبية: إذا غاب سعر الوحدة وكان لدينا سعر الجمهور + الخصم أو الإجمالي + الكمية -> احسب سعر الوحدة الصحيح!
+                // 6. التحقق المحاسبي الشامل (يمنع خلط الخصم أو الإجمالي بسعر التكلفة ويعيد بناء سعر التكلفة الصافي من المعادلة!)
+                if (unitPrice > 0 && qty > 1 && lineTotal > 0 && Math.abs(unitPrice - lineTotal) <= 0.15) {
+                    unitPrice = Number((lineTotal / qty).toFixed(2));
+                }
                 if (unitPrice <= 0 && pubPrice > 0 && disc1 > 0 && disc1 < 95) {
                     unitPrice = Number((pubPrice * (1 - disc1 / 100)).toFixed(2));
                 } else if (unitPrice <= 0 && lineTotal > 0 && qty > 0) {
                     unitPrice = Number((lineTotal / qty).toFixed(2));
                 }
-                // حماية قاعدة #4: إذا التبس سعر الوحدة مع الإجمالي عندما qty > 1
-                if (unitPrice > 0 && qty > 1 && lineTotal > 0 && Math.abs(unitPrice - lineTotal) < 0.05 && pubPrice > 0 && pubPrice < unitPrice * 0.95) {
-                    unitPrice = Number((lineTotal / qty).toFixed(2));
+                // إذا كان السعر المستخرج أكبر من سعر الجمهور -> صحّحه عبر الخصم أو قسمة الإجمالي على الكمية
+                if (unitPrice > 0 && pubPrice > 0 && unitPrice > pubPrice * 1.12) {
+                    if (disc1 > 0 && disc1 < 95) unitPrice = Number((pubPrice * (1 - disc1 / 100)).toFixed(2));
+                    else if (qty > 1 && lineTotal > 0 && (lineTotal / qty) <= pubPrice * 1.05) unitPrice = Number((lineTotal / qty).toFixed(2));
+                    else if (qty > 1 && (unitPrice / qty) <= pubPrice * 1.05) unitPrice = Number((unitPrice / qty).toFixed(2));
                 }
+                // القاعدة الثابتة: السعر الموجود في الفاتورة (pubPrice) هو سعر التكلفة إذا لم يوجد سعر صافي أقل منه
                 if (unitPrice <= 0 && pubPrice > 0) {
                     unitPrice = pubPrice;
+                }
+
+                // التحقق من وجود تاريخ صلاحية على نفس السطر أو في شريط التواريخ عالي الدقة (dateRows) أسفل هذا الصنف مباشرة!
+                let initExp = parseUniversalExpiryDate(vRow.text, true);
+                if (!initExp && meta.dateRows && meta.dateRows.length) {
+                    const nearDate = meta.dateRows.find(dr => dr.cy >= cy - 10 && dr.cy <= cy + H * 0.036 && dr.exp);
+                    if (nearDate) initExp = nearDate.exp;
                 }
 
                 // استخراج باركود صريح إن وجد على السطر (شركات أخرى غير القواسم)
@@ -2850,7 +2970,8 @@
                     discount_1: disc1,
                     discount_2: 0,
                     batch_number: '',
-                    expiry_date: '',
+                    expiry_date: initExp,
+                    _subDiscAmt: 0,
                     _fromExplicitBatchCol: false,
                     _pageIndex: pIdx,
                     _y: vRow.y
@@ -2872,10 +2993,63 @@
         const renderedCanvases = [];
         const maxPages = pdf.numPages;
 
+        // دالة مساعدة لتشغيل قراءة عالية الدقة للأرقام والتواريخ فقط (Whitelist) داخل جسم جدول الصفحة المصورة
+        async function runWhitelistedTableZones(worker, origCanvas, meta) {
+            const W = origCanvas.width;
+            const H = origCanvas.height;
+            const y0 = Math.round(H * 0.18);
+            const y1 = Math.round(H * 0.88);
+            const cropH = Math.max(50, y1 - y0);
+
+            const makeCrop = (x0, cw) => {
+                const c = document.createElement('canvas');
+                c.width = cw;
+                c.height = cropH;
+                c.getContext('2d').drawImage(origCanvas, x0, y0, cw, cropH, 0, 0, cw, cropH);
+                return c;
+            };
+
+            // 1. شريط التواريخ (الجهة اليسرى 0.04W .. 0.30W) بقائمة رموز التواريخ فقط
+            const dateX0 = Math.round(W * 0.04);
+            const dateW = Math.round(W * 0.26);
+            await worker.setParameters({ tessedit_pageseg_mode: '6', tessedit_char_whitelist: '0123456789/.-' });
+            const dRes = await worker.recognize(makeCrop(dateX0, dateW));
+            const dateRows = [];
+            for (const l of (dRes.data && dRes.data.lines) || []) {
+                const cy = Math.round((l.bbox.y0 + l.bbox.y1) / 2 + y0);
+                const exp = parseUniversalExpiryDate(l.text, true);
+                if (exp) dateRows.push({ cy, exp, text: l.text.trim() });
+            }
+
+            // 2. شريط الأرقام والأسعار (الجهة اليمنى 0.48W .. 0.99W) بقائمة الأرقام والنسب فقط
+            const numX0 = Math.round(W * 0.48);
+            const numW = Math.round(W * 0.51);
+            await worker.setParameters({ tessedit_pageseg_mode: '6', tessedit_char_whitelist: '0123456789.,%- ' });
+            const nRes = await worker.recognize(makeCrop(numX0, numW));
+            const numRows = [];
+            for (const l of (nRes.data && nRes.data.lines) || []) {
+                const cy = Math.round((l.bbox.y0 + l.bbox.y1) / 2 + y0);
+                const spans = [];
+                for (const w of (l.words || [])) {
+                    const str = String(w.text || '').trim();
+                    if (!str || !w.bbox) continue;
+                    const x = w.bbox.x0 + numX0;
+                    const xEnd = w.bbox.x1 + numX0;
+                    spans.push({ str, x, xEnd, xCenter: (x + xEnd) / 2, y: -cy, w: Math.max(4, xEnd - x) });
+                }
+                if (spans.length) numRows.push({ cy, spans });
+            }
+
+            // إعادة ضبط القائمة البيضاء فارغة للصفحة التالية
+            await worker.setParameters({ tessedit_pageseg_mode: '6', tessedit_char_whitelist: '' });
+            meta.dateRows = dateRows;
+            meta.numRows = numRows;
+        }
+
         // تشغيل عامل OCR واحد مستمر لكل الصفحات بلغة 'eng' (أسرع بضعفين وأدق 10 أضعاف لأسماء الأدوية والأرقام والجداول!)
         const worker = await Tesseract.createWorker('eng');
         try {
-            await worker.setParameters({ tessedit_pageseg_mode: '6' });
+            await worker.setParameters({ tessedit_pageseg_mode: '6', tessedit_char_whitelist: '' });
             let totalAlphaNum = 0;
             for (let p = 1; p <= maxPages; p++) {
                 const page = await pdf.getPage(p);
@@ -2888,6 +3062,10 @@
                 const { data } = await worker.recognize(canvas);
                 const parsed = tesseractDataToVisualRows(data);
                 totalAlphaNum += parsed.lines.join('').replace(/[^A-Za-z0-9]/g, '').length;
+                // تشغيل القراءة الدقيقة للأرقام والتواريخ على جسم الجدول (لكل الفواتير المصوّرة حتى 6 صفحات)
+                if (maxPages <= 6) {
+                    await runWhitelistedTableZones(worker, canvas, meta);
+                }
                 pagesLines.push(parsed.lines);
                 pagesVisualRows.push(parsed.vRows);
                 pagesMeta.push(meta);

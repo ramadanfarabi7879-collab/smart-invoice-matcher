@@ -589,13 +589,20 @@ class SmartMatcher:
         else:
             selling_price = 0.0
 
-        # 2. سعر التكلفة (cost_price): نفس الفاتورة المرفوعة أياً كان
+        # 2. سعر التكلفة (cost_price): القاعدة الثابتة — السعر الموجود في الفاتورة هو سعر التكلفة (مع تطبيق الخصم إن وُجد)
+        d1_f = float(item.get("discount_1") or item.get("discount_percent") or 0.0)
+        d2_f = float(item.get("discount_2") or 0.0)
+        disc_f = max(0.05, (1.0 - d1_f / 100.0) * (1.0 - d2_f / 100.0))
         if inv_effective_cost > 0:
             cost_price = inv_effective_cost
         elif inv_cost > 0:
             cost_price = inv_cost
         elif inv_price > 0:
             cost_price = inv_price
+        elif inv_selling > 0:
+            cost_price = round(inv_selling * disc_f, 2) if (d1_f > 0 or d2_f > 0) else inv_selling
+        elif selling_price > 0 and (d1_f > 0 or d2_f > 0):
+            cost_price = round(selling_price * disc_f, 2)
         elif matched and float(matched.get("cost_price") or 0.0) > 0:
             cost_price = float(matched["cost_price"])
         else:
