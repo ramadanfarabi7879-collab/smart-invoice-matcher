@@ -284,6 +284,18 @@ class SmartMatcher:
             for emb in embedded_numbers:
                 candidate_barcodes.append((emb, "barcode"))
 
+        def _code_matches_name(prod, code_str):
+            if not prod or not raw_name or len(str(code_str or "")) >= 7:
+                return True
+            in_words = [
+                w for w in (normalize_english(raw_name) + " " + normalize_arabic(raw_name)).split()
+                if len(w) >= 4 and not w.isdigit() and w not in ("tablet", "tablets", "capsule", "capsules", "syrup", "cream", "spray", "drops", "pack", "plus", "forte", "extra")
+            ]
+            if not in_words:
+                return True
+            prod_txt = (normalize_english(prod.get("name_en") or prod.get("name") or "") + " " + normalize_arabic(prod.get("name_ar") or prod.get("name") or "")).lower()
+            return any(w[:4] in prod_txt for w in in_words)
+
         for bc_val, bc_type in candidate_barcodes:
             for v in get_barcode_variants(bc_val):
                 if not v:
@@ -295,17 +307,17 @@ class SmartMatcher:
                 if v.lower() in self.by_gtin:
                     return self._build_result(item, self.by_gtin[v.lower()], score=100, confidence="high", match_type="gtin")
 
-                # 2. مطابقة الباركود الدولي
-                if v in self.by_barcode:
+                # 2. مطابقة الباركود الدولي (مع حماية الأكواد القصيرة < 7 أرقام)
+                if v in self.by_barcode and _code_matches_name(self.by_barcode[v], v):
                     return self._build_result(item, self.by_barcode[v], score=100, confidence="high", match_type="barcode")
-                if v.lower() in self.by_barcode:
+                if v.lower() in self.by_barcode and _code_matches_name(self.by_barcode[v.lower()], v):
                     return self._build_result(item, self.by_barcode[v.lower()], score=100, confidence="high", match_type="barcode")
 
-                # 3. مطابقة الكود
+                # 3. مطابقة الكود (مع حماية ضد تصادم أكواد الموردين القصيرة 3-6 أرقام مع أكواد صيدليتنا!)
                 clean_code = clean_numeric_code(v)
-                if clean_code in self.by_code:
+                if clean_code in self.by_code and _code_matches_name(self.by_code[clean_code], clean_code):
                     return self._build_result(item, self.by_code[clean_code], score=100, confidence="high", match_type="code")
-                if v in self.by_code:
+                if v in self.by_code and _code_matches_name(self.by_code[v], v):
                     return self._build_result(item, self.by_code[v], score=100, confidence="high", match_type="code")
 
         # -------------------------------------------------------------

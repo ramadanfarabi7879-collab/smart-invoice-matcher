@@ -1018,8 +1018,10 @@ def _is_valid_product_barcode(d: str) -> bool:
     # رفض السجل التجاري والرقم الموحد السعودي (10 خانات فقط — مع السماح بباركودات 12-14 خانة مثل 800... الإيطالي و 300... الفرنسي)
     if len(d) == 10 and re.match(r'^(70[0-5]|1010|4030|2050|5850|3550|1131|4650)', d):
         return False
-    # رفض التواريخ بصيغة YYYYMMDD
+    # رفض التواريخ بصيغة YYYYMMDD أو DDMMYYYY
     if re.match(r'^(19|20)\d{2}(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])$', d):
+        return False
+    if re.match(r'^(0[1-9]|[12]\d|3[01])(0[1-9]|1[0-2])(19|20)\d{2}$', d):
         return False
     return True
 
@@ -3629,10 +3631,10 @@ def _parse_page_lines_unified(page_lines):
             if w['x'] >= 380:
                 continue
             wt = re.sub(r'^[^A-Za-z0-9]+|[^A-Za-z0-9]+$', '', w['text'].strip())
-            if len(wt) >= 3 and sum(1 for c in wt if 'A' <= c <= 'Z') >= 3 and not re.search(r'202\d', wt):
-                # استبعاد أرقام التشغيلات المختلطة القصيرة التي في خانة الباتش (x > 280)
-                if w['x'] > 280 and any(c.isdigit() for c in wt):
-                    continue
+            # استبعاد الأكواد/الباتشات المختلطة بالأرقام مثل BTIBTW8 أو 5LA268 أو 26DF39 حتى لا تفتح صنفاً وهمياً جديداً
+            if any(c.isdigit() for c in wt):
+                continue
+            if len(wt) >= 3 and sum(1 for c in wt if 'A' <= c <= 'Z') >= 3:
                 en_toks.append(wt)
         return len(en_toks) >= 1
 
