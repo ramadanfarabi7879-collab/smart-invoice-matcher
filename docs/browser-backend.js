@@ -598,8 +598,8 @@
             for (const v of getBarcodeVariants(bcVal)) {
                 if (!v) continue;
                 const vl = v.toLowerCase();
-                if (state.byGtin.has(v)) return buildMatchResult(item, state.byGtin.get(v), 100, 'high', 'gtin');
-                if (state.byGtin.has(vl)) return buildMatchResult(item, state.byGtin.get(vl), 100, 'high', 'gtin');
+                if (state.byGtin.has(v) && isCodeMatchCompatibleWithName(state.byGtin.get(v), v)) return buildMatchResult(item, state.byGtin.get(v), 100, 'high', 'gtin');
+                if (state.byGtin.has(vl) && isCodeMatchCompatibleWithName(state.byGtin.get(vl), vl)) return buildMatchResult(item, state.byGtin.get(vl), 100, 'high', 'gtin');
                 if (state.byBarcode.has(v) && isCodeMatchCompatibleWithName(state.byBarcode.get(v), v)) return buildMatchResult(item, state.byBarcode.get(v), 100, 'high', 'barcode');
                 if (state.byBarcode.has(vl) && isCodeMatchCompatibleWithName(state.byBarcode.get(vl), vl)) return buildMatchResult(item, state.byBarcode.get(vl), 100, 'high', 'barcode');
                 const cc = cleanNumericCode(v);

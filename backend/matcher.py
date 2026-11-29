@@ -301,10 +301,10 @@ class SmartMatcher:
                 if not v:
                     continue
 
-                # 1. مطابقة GTIN
-                if v in self.by_gtin:
+                # 1. مطابقة GTIN (مع حماية الأكواد القصيرة < 7 أرقام)
+                if v in self.by_gtin and _code_matches_name(self.by_gtin[v], v):
                     return self._build_result(item, self.by_gtin[v], score=100, confidence="high", match_type="gtin")
-                if v.lower() in self.by_gtin:
+                if v.lower() in self.by_gtin and _code_matches_name(self.by_gtin[v.lower()], v):
                     return self._build_result(item, self.by_gtin[v.lower()], score=100, confidence="high", match_type="gtin")
 
                 # 2. مطابقة الباركود الدولي (مع حماية الأكواد القصيرة < 7 أرقام)
