@@ -24,7 +24,7 @@
                 <div>
                     <h1 class="text-xl font-bold tracking-tight flex items-center gap-2">
                         <span>نظام مطابقة الفواتير الذكي</span>
-                        <span class="text-[10px] bg-emerald-500/20 text-emerald-200 border border-emerald-400/40 px-1.5 py-0.5 rounded font-mono">v11</span>
+                        <span class="text-[10px] bg-emerald-500/20 text-emerald-200 border border-emerald-400/40 px-1.5 py-0.5 rounded font-mono">v12</span>
                     </h1>
                     <p class="text-xs text-indigo-200">فصل ومطابقة الأسماء، الأكواد، الباتش، والصلاحية مع إدارة كروت الأصناف</p>
                 </div>
@@ -43,13 +43,17 @@
                 </button>
             </div>
 
-            <!-- إحصائيات سريعة في الشريط العلوي -->
-            <div class="hidden sm:flex items-center gap-3 text-xs">
-                <div class="bg-indigo-800/80 px-3 py-1.5 rounded-lg border border-indigo-700/50 flex items-center gap-2">
+            <!-- زر مسح الفاتورة السريع أعلى الصفحة + إحصائيات سريعة -->
+            <div class="flex items-center gap-2.5 text-xs">
+                <button id="btn-clear-invoice-top" type="button" class="hidden bg-rose-600 hover:bg-rose-500 text-white font-bold px-3 py-1.5 rounded-lg border border-rose-400/60 shadow transition flex items-center gap-1.5 text-xs" title="مسح الفاتورة الحالية وتفريغ الجدول لرفع فاتورة جديدة">
+                    <span>🗑️</span>
+                    <span>مسح الفاتورة</span>
+                </button>
+                <div class="hidden sm:flex bg-indigo-800/80 px-3 py-1.5 rounded-lg border border-indigo-700/50 items-center gap-2">
                     <span class="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse"></span>
                     <span>الأصناف: <strong id="header-products-count" class="text-emerald-300 font-bold text-sm">0</strong></span>
                 </div>
-                <div class="bg-indigo-800/80 px-3 py-1.5 rounded-lg border border-indigo-700/50 flex items-center gap-2">
+                <div class="hidden sm:flex bg-indigo-800/80 px-3 py-1.5 rounded-lg border border-indigo-700/50 items-center gap-2">
                     <span>الروابط: <strong id="header-aliases-count" class="text-sky-300 font-bold text-sm">0</strong></span>
                 </div>
             </div>
@@ -138,7 +142,11 @@
                     </div>
 
                     <!-- أزرار الإجراءات السريعة والتصدير -->
-                    <div class="flex items-center gap-2">
+                    <div class="flex flex-wrap items-center gap-2">
+                        <button id="btn-clear-invoice" type="button" class="bg-rose-50 hover:bg-rose-600 text-rose-700 hover:text-white border border-rose-200 font-bold px-3.5 py-2 rounded-xl shadow-xs transition flex items-center gap-1.5 text-xs" title="مسح الفاتورة الحالية بالكامل وبدء فاتورة جديدة">
+                            <span>🗑️</span>
+                            <span>مسح الفاتورة</span>
+                        </button>
                         <button id="btn-delete-selected" class="hidden bg-rose-600 hover:bg-rose-700 text-white font-bold px-3 py-2 rounded-xl shadow-xs transition flex items-center gap-1.5 text-xs animate-pulse">
                             <span>🗑️ مسح الأصناف المحددة (<span id="selected-count">0</span>)</span>
                         </button>
@@ -982,6 +990,6 @@
     </footer>
 
     <!-- ملف السكريبت -->
-    <script src="app.js?v=20261128_v14"></script>
+    <script src="app.js?v=20261129_v16"></script>
 </body>
 </html>

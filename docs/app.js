@@ -50,6 +50,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
     setupInvoiceImageViewer();
 
+    setupClearInvoice();
+
 });
 
 
@@ -611,11 +613,15 @@ function renderReviewTable(itemsToRender = null) {
 
     const badge = document.getElementById('items-count-badge');
 
+    const btnClearTop = document.getElementById('btn-clear-invoice-top');
+
 
 
     if (!currentItems || currentItems.length === 0) {
 
         section.classList.add('hidden');
+
+        if (btnClearTop) btnClearTop.classList.add('hidden');
 
         return;
 
@@ -624,6 +630,8 @@ function renderReviewTable(itemsToRender = null) {
 
 
     section.classList.remove('hidden');
+
+    if (btnClearTop) btnClearTop.classList.remove('hidden');
 
     badge.textContent = `${currentItems.length} بنود`;
 
@@ -5074,6 +5082,93 @@ function loadInvoiceImage(url, previewPages = null, totalExtractedItems = null) 
         scrollBox.innerHTML = `<img id="invoice-original-img" src="${url}" alt="صورة الفاتورة المرفوعة" class="invoice-page-img transition-transform duration-100 origin-top shadow-2xl rounded max-w-full">`;
     }
 
+}
+
+// 14. مسح الفاتورة الحالية وتفريغ الجدول والمعاينة بالكامل لبدء فاتورة جديدة
+function clearCurrentInvoice() {
+    if (!currentItems || currentItems.length === 0) {
+        const btnTop = document.getElementById('btn-clear-invoice-top');
+        if (btnTop) btnTop.classList.add('hidden');
+        return;
+    }
+
+    const ok = confirm(`هل تريد مسح الفاتورة الحالية (${currentItems.length} صنف) وبدء فاتورة جديدة؟\n(قاعدة كروت الأصناف والروابط المحفوظة لن تتأثر)`);
+    if (!ok) return;
+
+    currentItems = [];
+    if (typeof currentInvoiceRawColumns !== 'undefined') currentInvoiceRawColumns = [];
+    currentViewingInvoiceRowIndex = null;
+    invoiceFilterText = '';
+    invoiceFilterStatus = 'all';
+
+    // إعادة ضبط فلاتر البحث والحالة
+    const filterInput = document.getElementById('invoice-filter-input');
+    const clearFilterBtn = document.getElementById('btn-clear-invoice-filter');
+    if (filterInput) filterInput.value = '';
+    if (clearFilterBtn) clearFilterBtn.classList.add('hidden');
+    document.querySelectorAll('.inv-filter-btn').forEach(btn => {
+        const isAll = btn.dataset.filter === 'all';
+        btn.classList.toggle('active', isAll);
+        if (isAll) {
+            btn.className = 'inv-filter-btn active px-2.5 py-1.5 rounded-lg font-bold text-[11px] transition bg-indigo-600 text-white shadow-2xs';
+        } else {
+            const colorMap = {
+                high: 'text-emerald-700 hover:bg-emerald-50',
+                medium: 'text-amber-700 hover:bg-amber-50',
+                low: 'text-rose-700 hover:bg-rose-50',
+                bonus: 'text-purple-700 hover:bg-purple-50'
+            };
+            btn.className = `inv-filter-btn px-2.5 py-1.5 rounded-lg font-semibold text-[11px] transition bg-white border border-slate-200 ${colorMap[btn.dataset.filter] || 'text-slate-700'}`;
+        }
+    });
+
+    // تفريغ الجدول وإخفاء قسم المراجعة وأزرار التحديد
+    const tbody = document.getElementById('items-table-body');
+    if (tbody) tbody.innerHTML = '';
+    const section = document.getElementById('review-section');
+    if (section) section.classList.add('hidden');
+    const selectAll = document.getElementById('select-all-items');
+    if (selectAll) selectAll.checked = false;
+    const btnDelSelected = document.getElementById('btn-delete-selected');
+    if (btnDelSelected) btnDelSelected.classList.add('hidden');
+    const btnTop = document.getElementById('btn-clear-invoice-top');
+    if (btnTop) btnTop.classList.add('hidden');
+
+    // تفريغ لوحة معاينة صفحات الفاتورة (PDF/صورة)
+    if (typeof currentInvoiceImgUrl !== 'undefined') currentInvoiceImgUrl = '';
+    window.currentInvoicePreviewPages = null;
+    if (typeof currentInvoiceImgZoom !== 'undefined') currentInvoiceImgZoom = 1.0;
+    if (typeof currentInvoiceImgRotation !== 'undefined') currentInvoiceImgRotation = 0;
+    const imgPanel = document.getElementById('invoice-image-panel');
+    if (imgPanel) imgPanel.classList.add('hidden');
+    const scrollBox = document.getElementById('invoice-image-scroll-box');
+    if (scrollBox) scrollBox.innerHTML = '';
+    const pagesBadge = document.getElementById('img-pages-badge');
+    if (pagesBadge) {
+        pagesBadge.textContent = '';
+        pagesBadge.classList.add('hidden');
+    }
+    const toggleImgTxt = document.getElementById('btn-toggle-invoice-image-text');
+    if (toggleImgTxt) toggleImgTxt.textContent = 'عرض صورة الفاتورة';
+
+    // إعادة ضبط حقل رفع الملف ورسالة الحالة
+    const fileInput = document.getElementById('invoice-file-input');
+    if (fileInput) fileInput.value = '';
+    const status = document.getElementById('invoice-upload-status');
+    if (status) {
+        status.className = 'mt-3 text-xs font-semibold text-slate-500 block';
+        status.textContent = '🧹 تم مسح الفاتورة بنجاح. يمكنك رفع فاتورة جديدة الآن.';
+    }
+
+    // التمرير السلس لأعلى الصفحة لرفع الفاتورة التالية فوراً
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+function setupClearInvoice() {
+    const btnTop = document.getElementById('btn-clear-invoice-top');
+    const btnBar = document.getElementById('btn-clear-invoice');
+    if (btnTop) btnTop.addEventListener('click', clearCurrentInvoice);
+    if (btnBar) btnBar.addEventListener('click', clearCurrentInvoice);
 }
 
 
