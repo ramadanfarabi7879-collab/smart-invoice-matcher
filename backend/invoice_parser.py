@@ -1232,12 +1232,19 @@ def _parse_pdf_visual_columns(pdf) -> List[Dict[str, Any]]:
             if not clean_name and not primary_bc and not extracted_code:
                 continue
 
-            qty = first_int(qty_txt, 1) if has_qty else 1
-            bonus = first_int(bonus_txt, 0) if bonus_txt else 0
+            # دعم صيغة 10+5 أو 10/5 داخل خانة العدد
+            comb_m = re.match(r'^\s*(\d{1,4})\s*[+/]\s*(\d{1,4})\s*$', qty_txt)
+            if comb_m and not (int(comb_m.group(2)) >= 2020):
+                qty = int(comb_m.group(1))
+                bonus = int(comb_m.group(2))
+            else:
+                qty = first_int(qty_txt, 1) if has_qty else 1
+                bonus = first_int(bonus_txt, 0) if bonus_txt else 0
             cost_price = first_float(re.sub(r'\d+(?:\.\d+)?%', '', cost_txt)) if has_cost else 0.0
             sell_price = first_float(sell_txt) if sell_txt else 0.0
             d1 = first_float(d1_txt) if d1_txt else 0.0
             d2 = first_float(d2_txt) if d2_txt else 0.0
+            is_100_free = (d1 >= 99.9 or d2 >= 99.9)
             disc_factor = max(0.05, (1.0 - d1 / 100.0) * (1.0 - d2 / 100.0))
 
             tot_vals = [float(x.replace(',', '')) for x in re.findall(r'\d+(?:,\d{3})*(?:\.\d+)?', tot_txt)]
@@ -1247,61 +1254,111 @@ def _parse_pdf_visual_columns(pdf) -> List[Dict[str, Any]]:
             def _matches_tot(q_v, p_v, tots):
                 if q_v <= 0 or p_v <= 0 or not tots:
                     return False, 1.0
-                exp_net = q_v * p_v * disc_factor
                 best_e = 1.0
-                for tv in tots:
-                    if tv <= 0:
-                        continue
-                    e = min(abs(exp_net - tv) / max(tv, 0.01), abs(exp_net * 1.15 - tv) / max(tv, 0.01))
-                    if e < best_e:
-                        best_e = e
+                for u_eff in (p_v * disc_factor, p_v):
+                    exp_net = q_v * u_eff
+                    for tv in tots:
+                        if tv <= 0:
+                            continue
+                        e = min(abs(exp_net - tv) / max(tv, 0.01), abs(exp_net * 1.15 - tv) / max(tv, 0.01))
+                        if e < best_e:
+                            best_e = e
                 return (best_e <= 0.035), best_e
 
-            # قاعدة #4: منع وضع الإجمالي في خانة التكلفة إذا وجد سعر وحدة أصغر يحقق (العدد × السعر × الخصم ≈ التكلفة)
-            if cost_price > 0 and qty > 1:
-                for p_cand in row_decs:
-                    if 0.1 < p_cand < cost_price * 0.92:
-                        ok_u, _ = _matches_tot(qty, p_cand, [cost_price])
-                        if ok_u:
-                            cost_price = p_cand
-                            break
+            # بند بونص مجاني 100% (خصم 100% أو إجمالي 0)
+            if (is_100_free or (tot_vals and all(v == 0 for v in tot_vals))) and qty > 0 and bonus == 0:
+                bonus, qty = qty, 0
+            else:
+                # قاعدة #4: منع وضع الإجمالي في خانة التكلفة إذا وجد سعر وحدة أصغر يحقق المعادلة
+                if cost_price > 0 and qty > 1:
+                    for p_cand in row_decs:
+                        if 0.1 < p_cand < cost_price * 0.92:
+                            ok_u, _ = _matches_tot(qty, p_cand, [cost_price])
+                            if ok_u:
+                                cost_price = p_cand
+                                break
 
-            if cost_price <= 0 and tot_vals and qty > 0:
-                found_u = 0.0
-                for p_cand in row_decs:
-                    if p_cand > 0 and (qty == 1 or p_cand < max(tot_vals) * 0.98):
-                        ok_u, _ = _matches_tot(qty, p_cand, tot_vals)
-                        if ok_u:
-                            found_u = p_cand
+                if cost_price <= 0 and tot_vals and qty > 0:
+                    found_u = 0.0
+                    for p_cand in row_decs:
+                        if p_cand > 0 and (qty == 1 or p_cand < max(tot_vals) * 0.98):
+                            ok_u, _ = _matches_tot(qty, p_cand, tot_vals)
+                            if ok_u:
+                                found_u = p_cand
+                                break
+                    if found_u > 0:
+                        cost_price = found_u
+                    else:
+                        nz = next((v for v in tot_vals if v > 0), 0.0)
+                        if nz > 0:
+                            cost_price = round(nz / (qty * disc_factor), 2)
+                if not has_qty and cost_price > 0 and tot_vals:
+                    found_q = False
+                    for u_eff in (cost_price * disc_factor, cost_price):
+                        if found_q:
                             break
-                if found_u > 0:
-                    cost_price = found_u
-                else:
-                    nz = next((v for v in tot_vals if v > 0), 0.0)
-                    if nz > 0:
-                        cost_price = round(nz / (qty * disc_factor), 2)
-            if not has_qty and cost_price > 0 and tot_vals:
-                net_u = cost_price * disc_factor
-                for tv in tot_vals:
-                    if tv <= 0:
-                        continue
-                    for ratio in (tv / net_u, tv / (net_u * 1.15)):
-                        if 1.0 <= ratio <= 5000 and abs(ratio - round(ratio)) < 0.025:
-                            qty = int(round(ratio))
-                            break
-            # قاعدة #5: التحقق الرياضي بين العدد المدفوع والبونص عبر الإجمالي بعد الخصم
-            if cost_price > 0 and qty > 0 and bonus > 0 and qty != bonus and tot_vals:
-                ok_as, e_as = _matches_tot(qty, cost_price, tot_vals)
-                ok_sw, e_sw = _matches_tot(bonus, cost_price, tot_vals)
-                if ok_sw and not ok_as and e_sw < e_as * 0.35:
-                    qty, bonus = bonus, qty
+                        for tv in tot_vals:
+                            if tv <= 0:
+                                continue
+                            for ratio in (tv / u_eff, tv / (u_eff * 1.15)):
+                                if 1.0 <= ratio <= 5000 and abs(ratio - round(ratio)) < 0.025:
+                                    qty = int(round(ratio))
+                                    found_q = True
+                                    break
+                            if found_q:
+                                break
+                # قاعدة #5 الشاملة: التفريق الرياضي بين العدد المدفوع والبونص (10 عليهم 5) عبر الإجمالي بعد الخصم
+                ref_p = cost_price if cost_price > 0 else sell_price
+                if ref_p > 0 and tot_vals:
+                    if qty > 0 and bonus > 0 and qty != bonus:
+                        ok_as, e_as = _matches_tot(qty, ref_p, tot_vals)
+                        ok_sw, e_sw = _matches_tot(bonus, ref_p, tot_vals)
+                        if ok_sw and (not ok_as or e_sw < e_as * 0.35):
+                            qty, bonus = bonus, qty
+                    elif bonus == 0:
+                        qb_ints = [int(float(x)) for x in re.findall(r'\b\d+(?:\.0+)?\b', ' '.join((qty_txt, bonus_txt, g('extra')))) if 1 <= float(x) <= 2000]
+                        uniq_qb = list(dict.fromkeys(qb_ints))
+                        solved_pair = False
+                        if 2 <= len(uniq_qb) <= 4:
+                            for a in uniq_qb:
+                                ok_a, e_a = _matches_tot(a, ref_p, tot_vals)
+                                if not ok_a or e_a >= 0.025:
+                                    continue
+                                for b in uniq_qb:
+                                    if b == a or b == round(ref_p) or b == round(sell_price):
+                                        continue
+                                    ok_b, _ = _matches_tot(b, ref_p, tot_vals)
+                                    if not ok_b:
+                                        qty, bonus = (a, b - a) if (b > a and (b - a) in uniq_qb) else (a, b)
+                                        solved_pair = True
+                                        break
+                                if solved_pair:
+                                    break
+                        # حالة الكمية الإجمالية في خانة العدد (مثلاً 15 = 10 مدفوع + 5 بونص)
+                        if not solved_pair and qty > 1:
+                            ok_full, e_full = _matches_tot(qty, ref_p, tot_vals)
+                            if not ok_full and e_full > 0.06:
+                                for u_eff in (ref_p * disc_factor, ref_p):
+                                    found_sp = False
+                                    for tv in tot_vals:
+                                        if tv <= 0:
+                                            continue
+                                        for ratio in (tv / u_eff, tv / (u_eff * 1.15)):
+                                            rq = int(round(ratio))
+                                            if 1 <= rq < qty and abs(ratio - rq) <= 0.02:
+                                                bonus = qty - rq
+                                                qty = rq
+                                                found_sp = True
+                                                break
+                                        if found_sp:
+                                            break
+                                    if found_sp:
+                                        break
             # قاعدة ثابتة: السعر في الفاتورة هو سعر التكلفة (إذا لم يوجد عمود تكلفة منفصل نأخذ سعر الفاتورة بعد الخصم!)
             if cost_price <= 0 and sell_price > 0:
                 cost_price = round(sell_price * disc_factor, 2) if (d1 > 0 or d2 > 0) else sell_price
             if cost_price >= 100000 or sell_price >= 100000:
                 continue
-            if tot_vals and all(v == 0 for v in tot_vals) and qty > 0 and bonus == 0:
-                bonus, qty = qty, 0
 
             item_obj = {
                 'raw_name': clean_name or primary_bc or extracted_code,

@@ -604,11 +604,13 @@
         } else if (matched && parseFloatSafe(matched.cost_price) > 0) {
             costPrice = parseFloatSafe(matched.cost_price);
         }
-        // صمام أمان محاسبي للفواتير المصورة: لو كان السعر المستخرج من OCR أكبر بكثير من سعر بيع الصنف وكان لدينا خصم أو قيمة خصم على السطر -> استخدم السعر الصافي الصحيح!
-        if (item._subDiscAmt > 0 && sellingPrice > item._subDiscAmt && (costPrice <= 0 || costPrice > sellingPrice * 1.12)) {
-            costPrice = Number((sellingPrice - item._subDiscAmt).toFixed(2));
-        } else if (sellingPrice > 0 && d1 > 0 && d1 < 95 && costPrice > sellingPrice * 1.12) {
-            costPrice = Number((sellingPrice * discFactor).toFixed(2));
+        // صمام أمان محاسبي للفواتير المصورة (OCR) فقط: لو كان السعر المستخرج من السكان أكبر بكثير من سعر بيع الصنف وكان لدينا خصم على السطر -> استخدم السعر الصافي الصحيح!
+        if (item._isScanned) {
+            if (item._subDiscAmt > 0 && sellingPrice > item._subDiscAmt && (costPrice <= 0 || costPrice > sellingPrice * 1.12)) {
+                costPrice = Number((sellingPrice - item._subDiscAmt).toFixed(2));
+            } else if (sellingPrice > 0 && d1 > 0 && d1 < 95 && costPrice > sellingPrice * 1.12) {
+                costPrice = Number((sellingPrice * discFactor).toFixed(2));
+            }
         }
 
         let bVal = parseIntSafe(item.bonus, 0);
@@ -907,6 +909,17 @@
     const DISC2_KW = ['خصم 2', 'الخصم 2', 'خصم إضافي', 'discount 2', 'disc2', 'extra discount'];
     const BATCH_KW = ['باتش', 'الباتش', 'التشغيلة', 'رقم التشغيلة', 'batch', 'lot', 'batch number', 'batch no'];
     const EXPIRY_KW = ['الصلاحية', 'تاريخ الصلاحية', 'انتهاء', 'اكسباير', 'expiry', 'exp', 'expire', 'expiry-date', 'expiry date'];
+    const TOTAL_KW = ['الاجمالي', 'الإجمالي', 'اجمالي', 'المجموع', 'الصافي', 'القيمة', 'صافي القيمة', 'اجمالي الصنف', 'line total', 'net total', 'total price', 'ext price', 'total amount', 'subtotal', 'sub total', 'amount', 'total', 'net'];
+
+    // قراءة صيغة "10+5" أو "10 + 5" أو "10/5" في خانة العدد/البونص
+    function parseCombinedQtyBonus(rawStr) {
+        const s = String(rawStr ?? '').trim();
+        const m = s.match(/^(\d{1,4})\s*\+\s*(\d{1,4})$/);
+        if (m) return { a: parseInt(m[1], 10), b: parseInt(m[2], 10), combined: true };
+        const m2 = s.match(/^(\d{1,4})\s*\/\s*(\d{1,4})$/);
+        if (m2 && !(Number(m2[2]) >= 2020)) return { a: parseInt(m2[1], 10), b: parseInt(m2[2], 10), combined: true };
+        return null;
+    }
 
     function findBestCol(headers, keywords, exclude = new Set()) {
         const lowerH = headers.map(h => String(h || '').trim().toLowerCase());
@@ -1021,6 +1034,8 @@
         if (cBatch !== -1) used.add(cBatch);
         const cExp = findBestCol(headers, EXPIRY_KW, used);
         if (cExp !== -1) used.add(cExp);
+        const cTotal = findBestCol(headers, TOTAL_KW, used);
+        if (cTotal !== -1) used.add(cTotal);
 
         const items = [];
         const skipRe = /^(total|grand total|net total|sub\s*total|vat|tax|الإجمالي|الاجمالي|المجموع|صافي|ضريبة|الضريبة|المستحق)/i;
@@ -1041,7 +1056,8 @@
             if (rawName && skipRe.test(rawName)) continue;
 
             const qtyRaw = cQty !== -1 ? row[cQty] : '';
-            const bonusRaw = cBonus !== -1 ? row[cBonus] : 0;
+            const bonusRaw = cBonus !== -1 ? row[cBonus] : '';
+            const totalRaw = cTotal !== -1 ? String(row[cTotal] ?? '').trim() : '';
             const price = cPrice !== -1 ? parseFloatSafe(row[cPrice]) : 0;
             const sell = cSell !== -1 ? parseFloatSafe(row[cSell]) : 0;
             const d1 = cDisc1 !== -1 ? parseFloatSafe(row[cDisc1]) : 0;
@@ -1055,15 +1071,44 @@
                 exp = String(exp ?? '').trim();
             }
 
+            // تطبيق معادلة العدد والبونص والإجمالي بعد الخصم على فواتير الإكسيل أيضاً!
+            const combQB = parseCombinedQtyBonus(qtyRaw);
+            const initQ = combQB ? combQB.a : (String(qtyRaw ?? '').trim() === '' ? 1 : parseIntSafe(qtyRaw, 1));
+            const initB = combQB ? combQB.b : (String(bonusRaw ?? '').trim() === '' ? 0 : parseIntSafe(bonusRaw, 0));
+            const extraCells = row.filter((_, idx) => ![cName, cNameEn, cNameAr, cGtin, cBarcode, cCode, cQty, cBonus, cPrice, cSell, cDisc1, cDisc2, cBatch, cExp, cTotal].includes(idx))
+                .map(x => String(x ?? '').trim()).filter(Boolean).join(' ');
+            const resolvedXl = resolveAccountingRow({
+                qty: initQ,
+                hasQtyCol: String(qtyRaw ?? '').trim() !== '',
+                bonus: initB,
+                hasBonusCol: combQB ? true : (cBonus !== -1 && String(bonusRaw ?? '').trim() !== ''),
+                costPrice: price,
+                hasCostCol: cPrice !== -1 && price > 0,
+                sellPrice: sell,
+                disc1: d1,
+                disc2: d2,
+                totalTxt: totalRaw,
+                qtyTxt: String(qtyRaw ?? ''),
+                bonusTxt: String(bonusRaw ?? ''),
+                extraTxt: extraCells,
+                rowText: [qtyRaw, bonusRaw, price, sell, d1, d2, totalRaw, extraCells].join(' '),
+                excludeNums: [itemCode, barcode, gtin]
+            });
+            let finalCost = resolvedXl.costPrice;
+            if (finalCost <= 0 && sell > 0) {
+                const df = Math.max(0.05, (1 - d1 / 100) * (1 - d2 / 100));
+                finalCost = (d1 > 0 || d2 > 0) ? Number((sell * df).toFixed(2)) : sell;
+            }
+
             items.push({
                 raw_name: rawName || barcode || gtin || itemCode,
                 item_code: itemCode,
                 barcode,
                 gtin,
-                quantity: qtyRaw === '' ? '' : parseIntSafe(qtyRaw, 1),
-                bonus: parseIntSafe(bonusRaw, 0),
-                invoice_price: price,
-                cost_price: price,
+                quantity: resolvedXl.qty,
+                bonus: resolvedXl.bonus,
+                invoice_price: finalCost,
+                cost_price: finalCost,
                 selling_price: sell,
                 discount_1: d1,
                 discount_2: d2,
@@ -1546,27 +1591,32 @@
 
                 if (!cleanName && !primaryBc && !primaryGtin && !extractedCode) continue;
 
-                // إخراج السعر والخصومات والكمية عبر المحلل المحاسبي العالمي الموحّد (قاعدة #4 و #5)
-                const initQty = hasQtyNum ? parseIntSafe(qtyTxt, 1) : 1;
-                const initBonus = bonusTxt ? parseIntSafe(bonusTxt, 0) : 0;
+                // إخراج السعر والخصومات والكمية والبونص عبر المحلل المحاسبي العالمي الموحّد (يدعم صيغة 10+5 أو عمودين أو استنتاج البونص من الإجمالي بعد الخصم!)
+                const combQB = parseCombinedQtyBonus(qtyTxt);
+                const initQty = combQB ? combQB.a : (hasQtyNum ? parseIntSafe(qtyTxt, 1) : 1);
+                const initBonus = combQB ? combQB.b : (bonusTxt ? parseIntSafe(bonusTxt, 0) : 0);
                 const cleanCostTxt = costTxt.replace(/\d+(?:\.\d+)?%/g, ' ').trim();
                 const initCost = cleanCostTxt ? parseFloatSafe(cleanCostTxt) : 0;
                 const sellPrice = sellTxt ? parseFloatSafe(sellTxt) : 0;
                 const disc1 = disc1Txt ? parseFloatSafe(disc1Txt) : 0;
                 const disc2 = disc2Txt ? parseFloatSafe(disc2Txt) : 0;
 
-                const numericColsText = [qtyTxt, bonusTxt, costTxt, sellTxt, disc1Txt, disc2Txt, totalTxt, getColText('extra')].filter(Boolean).join(' ');
+                const extraTxt = getColText('extra');
+                const numericColsText = [qtyTxt, bonusTxt, costTxt, sellTxt, disc1Txt, disc2Txt, totalTxt, extraTxt].filter(Boolean).join(' ');
                 const resolved = resolveAccountingRow({
                     qty: initQty,
                     hasQtyCol: Boolean(hasQtyNum),
                     bonus: initBonus,
-                    hasBonusCol: Boolean(bonusTxt && /\d/.test(bonusTxt)),
+                    hasBonusCol: Boolean(combQB || (bonusTxt && /\d/.test(bonusTxt))),
                     costPrice: initCost,
                     hasCostCol: Boolean(cleanCostTxt),
                     sellPrice,
                     disc1,
                     disc2,
                     totalTxt,
+                    qtyTxt,
+                    bonusTxt,
+                    extraTxt,
                     rowText: numericColsText,
                     excludeNums: [extractedCode, primaryBc, primaryGtin, rowNumTxt]
                 });
@@ -1640,8 +1690,10 @@
 
     // المحلل المحاسبي العالمي الموحّد (قاعدة #4 و #5):
     // 1. يمنع وضع الإجمالي في خانة التكلفة إذا وُجد سعر وحدة حقيقي على السطر
-    // 2. يفرق رياضياً بين العدد المدفوع والبونص من خلال معادلة: العدد × السعر × (1 - خصم1%) × (1 - خصم2%) ≈ الإجمالي (قبل أو بعد 15% ضريبة)
-    function resolveAccountingRow({ qty, hasQtyCol, bonus, hasBonusCol, costPrice, hasCostCol, sellPrice, disc1, disc2, totalTxt, rowText, excludeNums = [] }) {
+    // 2. يفرق رياضياً بين العدد المدفوع والبونص (مثال: 10 عليهم 5) باستخدام معادلة الإجمالي بعد الخصم:
+    //    العدد المدفوع × سعر الوحدة × (1 - خصم1%) × (1 - خصم2%) ≈ الإجمالي (سواء كان السعر قبل أو بعد الخصم، والإجمالي قبل أو بعد 15% ضريبة!)
+    //    ويدعم: عمودين منفصلين أو معكوسين (5 و 10)، صيغة مدمجة (10+5)، رقمين غير معنونين، أو كمية إجمالية (15) مفوتر منها (10) فقط!
+    function resolveAccountingRow({ qty, hasQtyCol, bonus, hasBonusCol, costPrice, hasCostCol, sellPrice, disc1, disc2, totalTxt, qtyTxt = '', bonusTxt = '', extraTxt = '', rowText, excludeNums = [] }) {
         const exclSet = new Set(excludeNums.map(x => String(x || '').trim()).filter(Boolean));
         const strippedText = String(rowText || '')
             .replace(/\b\d{7,15}\b/g, ' ') // استبعاد الباركودات
@@ -1665,30 +1717,49 @@
             }
         }
 
+        // استخراج كل الأعداد الصحيحة المرشحة للعدد والبونص من خانات (العدد، البونص، الإضافي) بما فيها صيغة 10.0 و 5.0!
+        const qbSource = [qtyTxt, bonusTxt, extraTxt].filter(Boolean).join(' ');
+        const qbInts = [];
+        for (const t of (qbSource.match(/\b\d+(?:\.0+)?\b/g) || [])) {
+            if (exclSet.has(t)) continue;
+            const v = Math.round(parseFloat(t));
+            if (v >= 1 && v <= 5000) qbInts.push(v);
+        }
+
         const totalCandidates = (String(totalTxt || '').match(/\d+(?:,\d{3})*(?:\.\d+)?/g) || [])
             .map(parseFloatSafe)
             .filter(v => v >= 0 && v < 100000);
 
+        const is100PctFree = (disc1 || 0) >= 99.9 || (disc2 || 0) >= 99.9;
         const discFactor = Math.max(0.05, (1 - (disc1 || 0) / 100) * (1 - (disc2 || 0) / 100));
 
+        // فحص المعادلة المحاسبية بجميع صورها (السعر قبل الخصم × الخصم، أو السعر الصافي بعد الخصم، قبل أو بعد 15% ضريبة)
         const matchesTotal = (q, p, totals) => {
             if (q <= 0 || p <= 0 || !totals.length) return { ok: false, err: 1 };
-            const expectedNet = q * p * discFactor;
-            const expectedVat = expectedNet * 1.15;
+            const candidatesUnit = [p * discFactor, p];
             let bestErr = 1;
-            for (const tv of totals) {
-                if (tv <= 0) continue;
-                const e1 = Math.abs(expectedNet - tv) / Math.max(tv, 0.01);
-                const e2 = Math.abs(expectedVat - tv) / Math.max(tv, 0.01);
-                const e = Math.min(e1, e2);
-                if (e < bestErr) bestErr = e;
+            for (const u of candidatesUnit) {
+                const expNet = q * u;
+                const expVat = expNet * 1.15;
+                for (const tv of totals) {
+                    if (tv <= 0) continue;
+                    const e1 = Math.abs(expNet - tv) / Math.max(tv, 0.01);
+                    const e2 = Math.abs(expVat - tv) / Math.max(tv, 0.01);
+                    const e = Math.min(e1, e2);
+                    if (e < bestErr) bestErr = e;
+                }
             }
             return { ok: bestErr <= 0.035, err: bestErr };
         };
 
-        // 1. حماية قاعدة #4: إذا أُخذ الإجمالي عن طريق الخطأ كسعر تكلفة، والكمية > 1، ويوجد رقم عشري أصغر يحقق (السعر × الكمية × الخصم ≈ التكلفة) -> استخدم سعر الوحدة الحقيقي!
+        // 0. بند بونص مجاني 100% (خصم 100% أو إجمالي صريح = 0.00 مع كمية موجبة)
+        if ((is100PctFree || (totalCandidates.length > 0 && totalCandidates.every(v => v === 0))) && qty > 0 && bonus === 0) {
+            return { qty: 0, bonus: qty, costPrice };
+        }
+
+        // 1. حماية قاعدة #4: إذا أُخذ الإجمالي عن طريق الخطأ كسعر تكلفة، والكمية > 1، ويوجد رقم عشري أصغر يحقق المعادلة -> استخدم سعر الوحدة الحقيقي!
         if (costPrice > 0 && qty > 1) {
-            const smallerPrices = decCandidates.filter(p => p > 0.1 && p < costPrice * 0.92 && Math.abs(p - sellPrice) > 0.001 || (p === sellPrice && p < costPrice * 0.92));
+            const smallerPrices = decCandidates.filter(p => p > 0.1 && p < costPrice * 0.92);
             for (const p of smallerPrices) {
                 const chk = matchesTotal(qty, p, [costPrice]);
                 if (chk.ok) {
@@ -1704,7 +1775,6 @@
             for (const p of decCandidates) {
                 if (p <= 0) continue;
                 if (matchesTotal(qty, p, totalCandidates).ok) {
-                    // لا تأخذ الإجمالي نفسه إذا كانت الكمية > 1
                     if (qty === 1 || p < Math.max(...totalCandidates) * 0.98) {
                         foundUnit = p;
                         break;
@@ -1721,49 +1791,94 @@
 
         // 3. استنتاج الكمية من الإجمالي إذا لم تُقرأ من عمودها
         if (!hasQtyCol && costPrice > 0 && totalCandidates.length > 0) {
-            const netUnit = costPrice * discFactor;
-            for (const tv of totalCandidates) {
-                if (tv <= 0) continue;
-                const rNet = tv / netUnit;
-                const rVat = tv / (netUnit * 1.15);
-                if (rNet >= 1 && rNet <= 5000 && Math.abs(rNet - Math.round(rNet)) < 0.025) {
-                    qty = Math.round(rNet);
-                    break;
-                }
-                if (rVat >= 1 && rVat <= 5000 && Math.abs(rVat - Math.round(rVat)) < 0.025) {
-                    qty = Math.round(rVat);
-                    break;
+            const unitOpts = [costPrice * discFactor, costPrice];
+            let foundQ = false;
+            for (const u of unitOpts) {
+                if (foundQ) break;
+                for (const tv of totalCandidates) {
+                    if (tv <= 0) continue;
+                    for (const r of [tv / u, tv / (u * 1.15)]) {
+                        if (r >= 1 && r <= 5000 && Math.abs(r - Math.round(r)) < 0.025) {
+                            qty = Math.round(r);
+                            foundQ = true;
+                            break;
+                        }
+                    }
+                    if (foundQ) break;
                 }
             }
         }
 
-        // 4. قاعدة #5 الذكية: التفريق الرياضي بين العدد المدفوع والبونص (مثال: 10 عليهم 5) باستخدام الإجمالي بعد الخصم!
-        const allTotals = totalCandidates.length ? totalCandidates : decCandidates.filter(v => v > costPrice * 1.05);
-        if (costPrice > 0 && allTotals.length > 0) {
-            // حالة أ: يوجد عددان (العدد والبونص) كلاهما > 0 ومختلفان -> تحقق رياضياً أيهما المدفوع وأيهما البونص!
+        // 4. قاعدة #5 الذكية الشاملة: التفريق الرياضي بين العدد المدفوع والبونص (مثال: 10 عليهم 5) عبر الإجمالي بعد الخصم!
+        const refPrice = costPrice > 0 ? costPrice : sellPrice;
+        const allTotals = totalCandidates.length ? totalCandidates : decCandidates.filter(v => refPrice > 0 && v > refPrice * 1.05);
+        if (refPrice > 0 && allTotals.length > 0) {
+            // حالة أ: يوجد عددان (العدد والبونص) كلاهما > 0 ومختلفان -> تحقق رياضياً أيهما العدد المدفوع وأيهما البونص!
             if (qty > 0 && bonus > 0 && qty !== bonus) {
-                const chkAsIs = matchesTotal(qty, costPrice, allTotals);
-                const chkSwapped = matchesTotal(bonus, costPrice, allTotals);
-                if (chkSwapped.ok && !chkAsIs.ok && chkSwapped.err < chkAsIs.err * 0.35) {
+                const chkAsIs = matchesTotal(qty, refPrice, allTotals);
+                const chkSwapped = matchesTotal(bonus, refPrice, allTotals);
+                if (chkSwapped.ok && (!chkAsIs.ok || chkSwapped.err < chkAsIs.err * 0.35)) {
                     const tmp = qty;
                     qty = bonus;
                     bonus = tmp;
                 }
             }
-            // حالة ب: لم يكن هناك عمود بونص صريح، لكن يوجد عددان صحيحان (بدون فاصلة عشرية!) على السطر (مثل 10 و 5) وأحدهما يطابق الإجمالي بعد الخصم تماماً -> الآخر هو البونص!
-            else if (!hasBonusCol && bonus === 0 && intCandidates.length >= 2) {
-                const moneySet = new Set([...allTotals, costPrice, sellPrice].map(v => Math.round(v)));
-                const uniquePosInts = Array.from(new Set(intCandidates.filter(n => n >= 1 && n <= 2000 && !moneySet.has(n))));
-                if (uniquePosInts.length === 2) {
-                    const [a, b] = uniquePosInts;
-                    const chkA = matchesTotal(a, costPrice, allTotals);
-                    const chkB = matchesTotal(b, costPrice, allTotals);
-                    if (chkA.ok && !chkB.ok) {
-                        qty = a;
-                        bonus = b;
-                    } else if (chkB.ok && !chkA.ok) {
-                        qty = b;
-                        bonus = a;
+            // حالة ب: لم يكن هناك بونص مستخرج بعد، لكن يوجد عددان صحيحان في خانات العدد/البونص/السطر (مثل 10 و 5 أو 10.0 و 5.0)
+            else if (bonus === 0) {
+                const skipVals = new Set([Math.round(disc1 || 0), Math.round(disc2 || 0), 15].filter(v => v > 0));
+                const rawPool = qbInts.length >= 2 ? qbInts : intCandidates.filter(n => !skipVals.has(n));
+                const uniquePosInts = Array.from(new Set(rawPool.filter(n => n >= 1 && n <= 2000)));
+                let solvedPair = false;
+
+                if (uniquePosInts.length >= 2 && uniquePosInts.length <= 4) {
+                    // اختبر الأزواج: أي عدد يحقق (العدد × السعر بعد الخصم ≈ الإجمالي) والعدد الآخر لا يحققه؟
+                    for (let i = 0; i < uniquePosInts.length && !solvedPair; i++) {
+                        const a = uniquePosInts[i];
+                        const chkA = matchesTotal(a, refPrice, allTotals);
+                        if (!chkA.ok) continue;
+                        for (let j = 0; j < uniquePosInts.length; j++) {
+                            if (i === j) continue;
+                            const b = uniquePosInts[j];
+                            if (b === Math.round(refPrice) || b === Math.round(sellPrice)) continue;
+                            const chkB = matchesTotal(b, refPrice, allTotals);
+                            if (!chkB.ok && chkA.err < 0.025) {
+                                // حالة فرعية: إذا كان b يساوي المجموع الكلي (مثل a=10 مدفوع، b=15 إجمالي الكمية -> البونص = b - a = 5!)
+                                if (b > a && uniquePosInts.includes(b - a)) {
+                                    qty = a;
+                                    bonus = b - a;
+                                } else {
+                                    qty = a;
+                                    bonus = b;
+                                }
+                                solvedPair = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+
+                // حالة ج: عمود الكمية يحتوي إجمالي الكمية المسلمة (مثلاً 15 = 10 مدفوع + 5 بونص) بينما الإجمالي المالي يخص 10 فقط!
+                if (!solvedPair && qty > 1) {
+                    const chkFullQty = matchesTotal(qty, refPrice, allTotals);
+                    if (!chkFullQty.ok && chkFullQty.err > 0.06) {
+                        const unitOpts = [refPrice * discFactor, refPrice];
+                        for (const u of unitOpts) {
+                            let foundSplit = false;
+                            for (const tv of allTotals) {
+                                if (tv <= 0) continue;
+                                for (const ratio of [tv / u, tv / (u * 1.15)]) {
+                                    const rq = Math.round(ratio);
+                                    if (rq >= 1 && rq < qty && Math.abs(ratio - rq) <= 0.02) {
+                                        bonus = qty - rq;
+                                        qty = rq;
+                                        foundSplit = true;
+                                        break;
+                                    }
+                                }
+                                if (foundSplit) break;
+                            }
+                            if (foundSplit) break;
+                        }
                     }
                 }
             }
@@ -2840,6 +2955,14 @@
                             const subBatch = extractBatchFromSubrow(vRow.spans, W, [lastItem.item_code, subExp.replace(/\D/g, '')]);
                             if (subBatch && !lastItem.batch_number) lastItem.batch_number = subBatch;
 
+                            // قراءة البونص من السطر الفرعي أسفل خانة الكمية (0.49W..0.60W) وتطبيق معادلة (العدد × السعر بعد الخصم ≈ الإجمالي)
+                            const subBonusSpan = vRow.spans.find(s => s.xCenter >= W * 0.49 && s.xCenter <= W * 0.605 && /^\d{1,3}$/.test(String(s.str || '').trim()));
+                            if (subBonusSpan && lastItem.bonus === 0) {
+                                const bCand = parseInt(subBonusSpan.str.trim(), 10);
+                                if (bCand >= 1 && bCand <= 500) {
+                                    lastItem.bonus = bCand;
+                                }
+                            }
                             // قراءة قيمة الخصم للوحدة (DiscAmt تحت عمود الخصم 0.64W..0.81W) والإجمالي النهائي (أقصى اليمين >= 0.87W) من السطر الفرعي!
                             const subRight = parseScannedRightNumbers(vRow.spans.filter(s => s.xCenter >= W * 0.62), W);
                             const discAmtTok = subRight.find(t => t.xr >= 0.64 && t.xr <= 0.81 && t.val > 0 && t.val < 5000);
@@ -2857,13 +2980,25 @@
                                 let ft = finalTotTok.val;
                                 if (!finalTotTok.hasDec && ft >= 100) ft = Number((ft / 100).toFixed(2));
                                 lastItem._subFinalTotal = ft;
-                                if (lastItem.cost_price <= 0) {
-                                    lastItem.cost_price = Number((ft / lastItem.quantity).toFixed(2));
-                                    lastItem.invoice_price = lastItem.cost_price;
-                                } else if (lastItem.quantity > 1 && Math.abs(lastItem.cost_price - ft) <= 0.15) {
-                                    // حماية قاعدة #4: منع بقاء الإجمالي في خانة التكلفة
-                                    lastItem.cost_price = Number((ft / lastItem.quantity).toFixed(2));
-                                    lastItem.invoice_price = lastItem.cost_price;
+                                // تطبيق المعادلة المحاسبية للتحقق من العدد مقابل البونص والسعر النهائي
+                                const solvedSub = resolveAccountingRow({
+                                    qty: lastItem.quantity,
+                                    hasQtyCol: true,
+                                    bonus: lastItem.bonus,
+                                    hasBonusCol: lastItem.bonus > 0,
+                                    costPrice: lastItem.cost_price,
+                                    hasCostCol: lastItem.cost_price > 0,
+                                    sellPrice: lastItem.selling_price,
+                                    disc1: lastItem.discount_1,
+                                    disc2: 0,
+                                    totalTxt: String(ft),
+                                    rowText: `${lastItem.quantity} ${lastItem.bonus} ${lastItem.cost_price} ${ft}`
+                                });
+                                lastItem.quantity = solvedSub.qty;
+                                lastItem.bonus = solvedSub.bonus;
+                                if (solvedSub.costPrice > 0) {
+                                    lastItem.cost_price = solvedSub.costPrice;
+                                    lastItem.invoice_price = solvedSub.costPrice;
                                 }
                             }
                         }
@@ -2971,6 +3106,7 @@
                     discount_2: 0,
                     batch_number: '',
                     expiry_date: initExp,
+                    _isScanned: true,
                     _subDiscAmt: 0,
                     _fromExplicitBatchCol: false,
                     _pageIndex: pIdx,
