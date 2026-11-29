@@ -45,11 +45,13 @@
         s = s.replace(/\bb&w\b/gi, 'black white');
         s = s.toLowerCase();
         s = s.replace(/[^a-z0-9\s]/g, ' ');
+        // فصل الأرقام الملتصقة بالوحدات (مثل 5mg -> 5 mg، 100ml -> 100 ml، 30cap -> 30 cap، 20tab -> 20 tab)
+        s = s.replace(/(\d)(mg|mcg|gm|g|ml|l|iu|fctabs?|tabs?|tablets?|caps?|capsules?|pcs|sachets?|sach|drps?|drops|spr|spy|spray)\b/g, '$1 $2');
         // توحيد اختصارات الأدوية والمستحضرات الشائعة لدى مختلف الموردين لمطابقة مستقلة عن الترتيب
         s = s
-            .replace(/\btabs?\b/g, 'tablet')
-            .replace(/\bcaps?\b/g, 'capsule')
-            .replace(/\bsyrp?\b/g, 'syrup')
+            .replace(/\b(?:fctabs?|tabs?|tablets?)\b/g, 'tablet')
+            .replace(/\b(?:caps?|capsules?)\b/g, 'capsule')
+            .replace(/\b(?:syrps?|syr|syp|syrups?)\b/g, 'syrup')
             .replace(/\bsusp\b/g, 'suspension')
             .replace(/\bcrm\b/g, 'cream')
             .replace(/\boint\b/g, 'ointment')
@@ -60,6 +62,8 @@
             .replace(/\binj\b/g, 'injection')
             .replace(/\bsupp\b/g, 'suppository')
             .replace(/\bsach\b/g, 'sachets')
+            .replace(/\b(?:eff|effervescent)\b/g, 'soluble')
+            .replace(/\b(?:nub|neb)\b/g, 'neb')
             .replace(/\bshamp\b/g, 'shampoo')
             .replace(/\bfrsh\b/g, 'fresh')
             .replace(/\borgnl\b/g, 'original')
@@ -503,13 +507,73 @@
         return combined.slice(0, limit);
     }
 
-    // ================= 5. Smart Matcher (1-to-1 with backend/matcher.py) =================
-    const GENERIC_TERMS = new Set(['cream', 'ointment', 'solution', 'spray', 'tablet', 'tab', 'capsule', 'cap', 'drops', 'suspension', 'susp', 'syrup', 'sachet', 'sachets', 'sach', 'vial', 'ampoule', 'extra', 'forte', 'plus', 'adult', 'infant', 'pediatric']);
+    // ================= 5. Smart Matcher (Strict Brand Gate — Never Fake-Matches Unrelated Products) =================
+    const GENERIC_TERMS = new Set([
+        'cream', 'ointment', 'solution', 'spray', 'tablet', 'tab', 'tablets', 'capsule', 'cap', 'capsules',
+        'drops', 'drop', 'suspension', 'susp', 'syrup', 'sachet', 'sachets', 'sach', 'vial', 'ampoule', 'injection',
+        'suppository', 'lotion', 'gel', 'shampoo', 'wash', 'soap', 'bar', 'powder', 'strips', 'strip', 'patch',
+        'mouthwash', 'toothbrush', 'toothpaste', 'deodorant', 'oil', 'oils', 'balm', 'foam', 'mask', 'serum',
+        'extra', 'forte', 'plus', 'adult', 'adults', 'infant', 'child', 'children', 'kids', 'baby', 'pediatric',
+        'nasal', 'oral', 'topical', 'eye', 'ear', 'skin', 'hair', 'body', 'face', 'hand', 'foot', 'lip', 'lips',
+        'care', 'daily', 'total', 'pure', 'natural', 'original', 'fresh', 'soft', 'gentle', 'mild', 'sensitive',
+        'normal', 'dry', 'oily', 'moisturizing', 'cleansing', 'whitening', 'anti', 'with', 'for', 'and', 'the',
+        'pack', 'box', 'bottle', 'tube', 'jar', 'dozen', 'piece', 'pieces', 'pcs', 'size', 'large', 'medium', 'small',
+        'cough', 'cold', 'flu', 'pain', 'relief', 'protect', 'soluble', 'neb', 'exp', 'vit', 'vitamin', 'vitamins',
+        'fish', 'menthol', 'mint', 'lemon', 'honey', 'green', 'blue', 'white', 'black', 'red', 'pink', 'gold',
+        'شامبو', 'كريم', 'شراب', 'اقراص', 'قرص', 'كبسول', 'كبسوله', 'نقط', 'قطره', 'بخاخ', 'مرهم', 'جل', 'غسول',
+        'لوشن', 'صابون', 'بودره', 'لصقات', 'فرشاه', 'معجون', 'زيت', 'مرطب', 'ملطف', 'للاطفال', 'للكبار', 'الاصلي'
+    ]);
+    const FORM_FAMILIES = [
+        ['tablet', ['tablet']],
+        ['capsule', ['capsule']],
+        ['syrup', ['syrup', 'suspension', 'elixir']],
+        ['spray', ['spray']],
+        ['drops', ['drops', 'drop']],
+        ['cream', ['cream', 'ointment', 'gel', 'lotion', 'balm']],
+        ['injection', ['injection', 'ampoule', 'vial']],
+        ['sachets', ['sachets', 'sachet']],
+        ['suppository', ['suppository']],
+        ['shampoo', ['shampoo']],
+        ['mouthwash', ['mouthwash']],
+        ['toothbrush', ['toothbrush']]
+    ];
     const RELEASE_MODS_EN = ['xr', 'sr', 'mr', 'er', 'cr', 'retard', 'la', 'xl', 'plus', 'forte', 'extra', 'max', 'hct', 'comp', 'duo', 'advance'];
     const RELEASE_MODS_AR = {
         'اكس ار': 'xr', 'اس ار': 'sr', 'ام ار': 'mr', 'اي ار': 'er', 'سي ار': 'cr',
         'بلس': 'plus', 'فورت': 'forte', 'اكسترا': 'extra', 'ماكس': 'max', 'مركب': 'comp'
     };
+
+    function detectFormFamilies(normStr) {
+        const toks = new Set(String(normStr || '').split(/\s+/).filter(Boolean));
+        const forms = new Set();
+        for (const [fam, words] of FORM_FAMILIES) {
+            if (words.some(w => toks.has(w))) forms.add(fam);
+        }
+        return forms;
+    }
+
+    function extractBrandTokens(normEn, normAr) {
+        const out = [];
+        for (const w of String(normEn || '').split(/\s+/)) {
+            if (/^[a-z]{4,}$/.test(w) && !GENERIC_TERMS.has(w)) out.push(w);
+        }
+        for (const w of String(normAr || '').split(/\s+/)) {
+            if (/^[\u0600-\u06FF]{3,}$/.test(w) && !GENERIC_TERMS.has(w)) out.push(w);
+        }
+        return Array.from(new Set(out));
+    }
+
+    function tokenMatchesCatalog(brandTok, catTokenList) {
+        for (const ct of catTokenList) {
+            if (ct === brandTok) return 100;
+            if (brandTok.length >= 5 && ct.length >= 5 && (ct.startsWith(brandTok) || brandTok.startsWith(ct))) return 92;
+            if (Math.abs(ct.length - brandTok.length) <= 2 && ct[0] === brandTok[0]) {
+                const sim = sequenceRatio(brandTok, ct);
+                if (sim >= 78) return sim;
+            }
+        }
+        return 0;
+    }
 
     function buildMatchResult(item, matched, score, confidence, matchType, suggestions = []) {
         let invPrice = parseFloatSafe(item.invoice_price);
@@ -554,7 +618,7 @@
             item_code: String(item.item_code || '').trim(),
             invoice_code: String(item.item_code || '').trim(),
 
-            matched_code: String(matched ? matched.code : (cleanNumericCode(item.item_code) || cleanNumericCode(item.barcode))).trim(),
+            matched_code: matched ? String(matched.code || '').trim() : '',
             matched_gtin: matched ? (matched.gtin || '') : (item.gtin || ''),
             matched_barcode: matched ? (matched.barcode || '') : (item.barcode || ''),
             matched_name_ar: matched ? (matched.name_ar || '') : '',
@@ -631,40 +695,45 @@
             }
         }
 
-        // Priority 4: Inverted index fuzzy match
+        // Priority 4: Strict Brand-Gated Inverted Index Match (NEVER matches an unrelated brand!)
         if (!state.searchEntries.length) return buildMatchResult(item, null, 0, 'low', 'none');
 
+        const brandTokens = extractBrandTokens(normEn, normAr);
         const rawToks = (normAr + ' ' + normEn).match(/[a-zA-Z0-9\u0600-\u06FF]+/g) || [];
         const inputTokens = rawToks.map(t => t.toLowerCase()).filter(t => t.length >= 3);
+        const searchToks = brandTokens.length > 0 ? brandTokens : inputTokens;
         const candidateIndices = new Set();
 
-        for (const t of inputTokens) {
+        for (const t of searchToks) {
             const idxs = state.tokenToIndices.get(t);
             if (idxs) {
-                for (let k = 0; k < idxs.length && k < 150; k++) candidateIndices.add(idxs[k]);
+                for (let k = 0; k < idxs.length && k < 200; k++) candidateIndices.add(idxs[k]);
             }
         }
-        if (candidateIndices.size < 5) {
-            for (const t of inputTokens) {
-                const pref = t.slice(0, 4);
-                if (pref.length >= 3) {
-                    for (const [k, idxs] of state.tokenToIndices.entries()) {
-                        if (k.startsWith(pref)) {
-                            for (let j = 0; j < Math.min(idxs.length, 12); j++) candidateIndices.add(idxs[j]);
-                            if (candidateIndices.size > 250) break;
-                        }
+        // البحث بالبوادئ والتشابه الإملائي للعلامة التجارية الأولى دائماً (لالتقاط أخطاء الإملاء في الكتالوج مثل ASPIRIN <-> ASPRIN)
+        const fuzzyLookupToks = candidateIndices.size < 15 ? searchToks : (brandTokens.length > 0 ? [brandTokens[0]] : []);
+        for (const t of fuzzyLookupToks) {
+            const pref = t.slice(0, 4);
+            if (pref.length >= 3) {
+                for (const [k, idxs] of state.tokenToIndices.entries()) {
+                    if (k === t) continue;
+                    if (k.startsWith(pref) || (t.length >= 5 && k.length >= 5 && k[0] === t[0] && sequenceRatio(t, k) >= 75)) {
+                        for (let j = 0; j < Math.min(idxs.length, 20); j++) candidateIndices.add(idxs[j]);
+                        if (candidateIndices.size > 400) break;
                     }
                 }
             }
         }
 
-        const candList = candidateIndices.size > 0
-            ? Array.from(candidateIndices).map(i => state.searchEntries[i])
-            : state.searchEntries.slice(0, 150);
+        // إذا لم نجد أي مرشح يشترك في العلامة التجارية -> أعد الصنف فوراً كما هو من الفاتورة بحالة "غير مطابق"!
+        if (candidateIndices.size === 0) {
+            return buildMatchResult(item, null, 0, 'low', 'none', []);
+        }
 
+        const candList = Array.from(candidateIndices).map(i => state.searchEntries[i]);
         const invPrice = parseFloatSafe(item.invoice_price);
-        const distinctive = inputTokens.filter(t => !GENERIC_TERMS.has(t) && t.length >= 4);
         const inputNums = new Set(normEn.match(/\b\d+\b/g) || []);
+        const inputForms = detectFormFamilies(normEn);
 
         const inputMods = new Set();
         for (const m of RELEASE_MODS_EN) {
@@ -676,14 +745,47 @@
 
         const scored = [];
         for (const e of candList) {
+            const catTokens = ((e.norm_en || '') + ' ' + (e.norm_ar || '')).split(/\s+/).filter(Boolean);
+
+            // بوابة صارمة للعلامة التجارية (Brand Gate): يجب أن يطابق الاسم التجاري الأساسي للصنف بدقة >= 78%!
+            let matchedBrands = 0;
+            let bestBrandSim = 0;
+            if (brandTokens.length > 0) {
+                for (const bt of brandTokens) {
+                    const sim = tokenMatchesCatalog(bt, catTokens);
+                    if (sim >= 78) {
+                        matchedBrands++;
+                        if (sim > bestBrandSim) bestBrandSim = sim;
+                    }
+                }
+                if (matchedBrands === 0) continue; // رفض قاطع لأي صنف لا يطابق الاسم التجاري (مثل PROSPAN != SAVY و RELAXON != CONVENTIN)
+                // التأكد أن العلامة التجارية الأساسية الأولى (أول كلمة مميزة) متطابقة ما لم تكن كلمة فرعية مثل "av"
+                const primarySim = tokenMatchesCatalog(brandTokens[0], catTokens);
+                if (primarySim < 78 && brandTokens.length >= 2 && tokenMatchesCatalog(brandTokens[1], catTokens) < 82) {
+                    continue;
+                }
+            }
+
             const scEn = e.norm_en ? Math.max(tokenSortRatio(normEn, e.norm_en), tokenSetRatio(normEn, e.norm_en)) : 0;
             const scAr = e.norm_ar ? Math.max(tokenSortRatio(normAr, e.norm_ar), tokenSetRatio(normAr, e.norm_ar)) : 0;
             let sc = Math.max(scEn, scAr);
 
-            const catText = e.norm_ar + ' ' + e.norm_en;
-            let matchDist = 0;
-            for (const dt of distinctive) if (catText.includes(dt)) matchDist++;
-            if (matchDist > 0) sc += Math.min(20, matchDist * 10);
+            if (matchedBrands > 0) {
+                sc += Math.min(18, matchedBrands * 10);
+            }
+
+            // فحص تطابق الشكل الصيدلاني (أقراص مقابل كبسول مقابل شراب مقابل بخاخ)
+            const catForms = detectFormFamilies(e.norm_en);
+            let formConflict = false;
+            if (inputForms.size > 0 && catForms.size > 0) {
+                const sameForm = [...inputForms].some(f => catForms.has(f));
+                if (!sameForm) {
+                    sc -= 35;
+                    formConflict = true;
+                } else {
+                    sc += 8;
+                }
+            }
 
             const catMods = new Set();
             for (const m of RELEASE_MODS_EN) {
@@ -694,33 +796,63 @@
             }
 
             const sameMods = inputMods.size === catMods.size && [...inputMods].every(x => catMods.has(x));
-            if (!sameMods) sc -= 35;
-            else if (inputMods.size > 0) sc += 20;
+            if (!sameMods) sc -= 30;
+            else if (inputMods.size > 0) sc += 15;
 
-            if (sc >= 40) {
-                const catNums = new Set(e.norm_en.match(/\b\d+\b/g) || []);
+            // فحص تطابق التركيز وحجم العبوة (الأرقام مثل 500mg و 30tab مقابل 60tab)
+            const catNums = new Set(e.norm_en.match(/\b\d+\b/g) || []);
+            let numConflict = false;
+            if (inputNums.size > 0 && catNums.size > 0) {
                 let commonNums = 0;
                 for (const n of inputNums) if (catNums.has(n)) commonNums++;
-                if (commonNums > 0) sc += Math.min(15, commonNums * 8);
-                else if (inputNums.size && catNums.size) sc -= 15;
-
-                if (invPrice > 0 && e.p.selling_price > 0) {
-                    const sellP = e.p.selling_price;
-                    const costP = e.p.cost_price || 0;
-                    if (Math.abs(invPrice - sellP) < 0.05) sc += 35;
-                    else if (Math.abs(invPrice - sellP) < 0.5) sc += 15;
-                    else if (costP > 0 && Math.abs(invPrice - costP) < 0.05) sc += 25;
+                const missingInCat = [...inputNums].filter(n => !catNums.has(n));
+                const extraInCat = [...catNums].filter(n => !inputNums.has(n));
+                if (commonNums === 0) {
+                    sc -= 28;
+                    numConflict = true;
+                } else if (missingInCat.length > 0 && extraInCat.length > 0) {
+                    // يوجد رقم مختلف بين الفاتورة وكرت الصنف (مثل 30 قرص مقابل 60 قرص أو 20مل مقابل 75مل)
+                    // استثناء الأرقام المركبة المزدوجة في الفاتورة (مثل 250/300mg في ريلاكسون عندما يكون الكرت بدون تركيز)
+                    const onlyInPackOrStrength = missingInCat.some(n => extraInCat.some(c => Number(n) !== Number(c)));
+                    if (onlyInPackOrStrength) {
+                        sc -= 22;
+                        numConflict = true;
+                    }
+                } else {
+                    sc += Math.min(12, commonNums * 6);
                 }
             }
 
-            if (sc >= 35) scored.push([Math.min(100, Math.round(sc)), e.p]);
+            // فحص عكسي: إذا كان لاسم الصنف بالكتالوج علامة تجارية أولى مختلفة تماماً وغير موجودة بالفاتورة (مثل STROMEGA مقابل JP OMEGA) -> خصم حاسم!
+            const catBrands = extractBrandTokens(e.norm_en, e.norm_ar);
+            if (catBrands.length > 0 && brandTokens.length > 0) {
+                const catPrimaryInInput = tokenMatchesCatalog(catBrands[0], brandTokens) >= 75 || (normEn && normEn.includes(catBrands[0]));
+                if (!catPrimaryInInput && !catBrands.some(cb => brandTokens.includes(cb) && cb !== 'omega')) {
+                    sc -= 30;
+                }
+            }
+
+            if (invPrice > 0 && e.p.selling_price > 0 && !formConflict && !numConflict) {
+                const sellP = e.p.selling_price;
+                const costP = e.p.cost_price || 0;
+                if (Math.abs(invPrice - sellP) < 0.05) sc += 20;
+                else if (Math.abs(invPrice - sellP) < 0.5) sc += 10;
+                else if (costP > 0 && Math.abs(invPrice - costP) < 0.05) sc += 15;
+            }
+
+            const finalSc = Math.max(0, Math.min(100, Math.round(sc)));
+            if (finalSc >= 40) {
+                scored.push({ sc: finalSc, prod: e.p, formConflict, numConflict, sameMods });
+            }
         }
 
-        scored.sort((a, b) => b[0] - a[0]);
+        scored.sort((a, b) => b.sc - a.sc);
 
         if (scored.length > 0) {
-            const [topScore, topProd] = scored[0];
-            const suggestions = scored.slice(1, 4).map(([sc, alt]) => ({
+            const best = scored[0];
+            const isConfidentMatch = best.sc >= 82 && !best.formConflict && !best.numConflict && best.sameMods;
+            const suggSource = isConfidentMatch ? scored.slice(1, 4) : scored.slice(0, 4);
+            const suggestions = suggSource.map(({ sc, prod: alt }) => ({
                 code: alt.code,
                 gtin: alt.gtin || '',
                 barcode: alt.barcode || '',
@@ -731,12 +863,15 @@
                 cost_price: alt.cost_price || 0,
                 score: sc
             }));
-            const confidence = topScore >= 80 ? 'high' : (topScore >= 60 ? 'medium' : 'low');
-            const matchType = topScore >= 80 ? 'fuzzy_high' : (topScore >= 60 ? 'fuzzy_medium' : 'none');
-            return buildMatchResult(item, topScore >= 45 ? topProd : null, topScore, confidence, matchType, suggestions);
+
+            if (isConfidentMatch) {
+                return buildMatchResult(item, best.prod, best.sc, 'high', 'fuzzy_high', suggestions);
+            }
+            // غير متأكد من التطابق -> لا تضع صنفاً خاطئاً! أبقِ مسمى الفاتورة كما هو وبحالة "غير مطابق" مع حفظ المقترحات لنفس البراند فقط
+            return buildMatchResult(item, null, 0, 'low', 'none', suggestions);
         }
 
-        return buildMatchResult(item, null, 0, 'low', 'none');
+        return buildMatchResult(item, null, 0, 'low', 'none', []);
     }
 
     // ================= 6. Invoice & Catalog Parsers (Excel, PDF, Image OCR) =================

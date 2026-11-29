@@ -769,7 +769,10 @@ function renderReviewTable(itemsToRender = null) {
 
         const tr = document.createElement('tr');
 
-        tr.className = "hover:bg-slate-50 transition border-b border-slate-100";
+        const isUnmatchedRow = (item.match_type === 'none' || (!item.matched_code && (item.score || 0) < 80));
+        tr.className = isUnmatchedRow
+            ? "bg-rose-50/45 hover:bg-rose-50/80 transition border-b border-rose-200/70"
+            : "hover:bg-slate-50 transition border-b border-slate-100";
 
 
 
@@ -815,9 +818,8 @@ function renderReviewTable(itemsToRender = null) {
 
         const gtinOrBc = item.matched_gtin || item.matched_barcode || item.invoice_gtin || item.invoice_barcode || '-';
 
-        // الاسم المعتمد فقط من كرت الصنف (الاسم الإنجليزي أو العربي لكرت الصنف)
-
-        const cardNameEn = item.matched_name_en || item.matched_name || '';
+        // إذا طابق الصنف نعرض اسم كرت الصنف؛ وإذا كان غير مطابق نعرض مسمى الفاتورة الأصلي بنفس الترتيب بوضوح
+        const cardNameEn = item.matched_name_en || item.matched_name || item.raw_name || '';
 
         const cardNameAr = item.matched_name_ar || '';
 

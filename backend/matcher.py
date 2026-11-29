@@ -347,107 +347,191 @@ class SmartMatcher:
             if norm_en and cat_en and norm_en == cat_en:
                 return self._build_result(item, prod, score=100, confidence="high", match_type="exact_name")
 
-        # 5. مطابقة تقريبية ذكية وفائقة السرعة (عربي وانجليزي)
+        # 5. مطابقة تقريبية ذكية صارمة ببوابة العلامة التجارية (لا تضع صنفاً غير مطابق أبداً!)
         if not self.catalog_names:
             return self._build_result(item, None, score=0, confidence="low", match_type="none")
 
-        input_tokens = [t.lower() for t in re.findall(r'[a-zA-Z0-9\u0600-\u06FF]+', norm_ar + " " + norm_en) if len(t) >= 3]
+        def _norm_en_strict(s):
+            s = normalize_english(s or "")
+            s = re.sub(r'(\d)(mg|mcg|gm|g|ml|l|iu|fctabs?|tabs?|tablets?|caps?|capsules?|pcs|sachets?|sach|drps?|drops|spr|spy|spray)\b', r'\1 \2', s)
+            s = re.sub(r'\b(?:fctabs?|tabs?|tablets?)\b', 'tablet', s)
+            s = re.sub(r'\b(?:caps?|capsules?)\b', 'capsule', s)
+            s = re.sub(r'\b(?:syrps?|syr|syp|syrups?)\b', 'syrup', s)
+            s = re.sub(r'\bsusp\b', 'suspension', s)
+            s = re.sub(r'\b(?:eff|effervescent)\b', 'soluble', s)
+            s = re.sub(r'\b(?:nub|neb)\b', 'neb', s)
+            return re.sub(r'\s+', ' ', s).strip()
+
+        norm_en_s = _norm_en_strict(raw_name)
+        generic_terms = {
+            'cream', 'ointment', 'solution', 'spray', 'tablet', 'tab', 'tablets', 'capsule', 'cap', 'capsules',
+            'drops', 'drop', 'suspension', 'susp', 'syrup', 'sachet', 'sachets', 'sach', 'vial', 'ampoule', 'injection',
+            'suppository', 'lotion', 'gel', 'shampoo', 'wash', 'soap', 'bar', 'powder', 'strips', 'strip', 'patch',
+            'mouthwash', 'toothbrush', 'toothpaste', 'deodorant', 'oil', 'oils', 'balm', 'foam', 'mask', 'serum',
+            'extra', 'forte', 'plus', 'adult', 'adults', 'infant', 'child', 'children', 'kids', 'baby', 'pediatric',
+            'nasal', 'oral', 'topical', 'eye', 'ear', 'skin', 'hair', 'body', 'face', 'hand', 'foot', 'lip', 'lips',
+            'care', 'daily', 'total', 'pure', 'natural', 'original', 'fresh', 'soft', 'gentle', 'mild', 'sensitive',
+            'normal', 'dry', 'oily', 'moisturizing', 'cleansing', 'whitening', 'anti', 'with', 'for', 'and', 'the',
+            'pack', 'box', 'bottle', 'tube', 'jar', 'dozen', 'piece', 'pieces', 'pcs', 'size', 'large', 'medium', 'small',
+            'cough', 'cold', 'flu', 'pain', 'relief', 'protect', 'soluble', 'neb', 'exp', 'vit', 'vitamin', 'vitamins',
+            'fish', 'menthol', 'mint', 'lemon', 'honey', 'green', 'blue', 'white', 'black', 'red', 'pink', 'gold',
+            'شامبو', 'كريم', 'شراب', 'اقراص', 'قرص', 'كبسول', 'كبسوله', 'نقط', 'قطره', 'بخاخ', 'مرهم', 'جل', 'غسول',
+            'لوشن', 'صابون', 'بودره', 'لصقات', 'فرشاه', 'معجون', 'زيت', 'مرطب', 'ملطف', 'للاطفال', 'للكبار', 'الاصلي'
+        }
+        form_families = [
+            ('tablet', {'tablet'}), ('capsule', {'capsule'}), ('syrup', {'syrup', 'suspension', 'elixir'}),
+            ('spray', {'spray'}), ('drops', {'drops', 'drop'}), ('cream', {'cream', 'ointment', 'gel', 'lotion', 'balm'}),
+            ('injection', {'injection', 'ampoule', 'vial'}), ('sachets', {'sachets', 'sachet'}),
+            ('suppository', {'suppository'}), ('shampoo', {'shampoo'}), ('mouthwash', {'mouthwash'}), ('toothbrush', {'toothbrush'})
+        ]
+
+        def _detect_forms(ns):
+            ts = set(ns.split())
+            return {fam for fam, ws in form_families if ts & ws}
+
+        brand_tokens = []
+        for w in norm_en_s.split():
+            if re.match(r'^[a-z]{4,}$', w) and w not in generic_terms and w not in brand_tokens:
+                brand_tokens.append(w)
+        for w in norm_ar.split():
+            if re.match(r'^[\u0600-\u06FF]{3,}$', w) and w not in generic_terms and w not in brand_tokens:
+                brand_tokens.append(w)
+
+        input_tokens = [t.lower() for t in re.findall(r'[a-zA-Z0-9\u0600-\u06FF]+', norm_ar + " " + norm_en_s) if len(t) >= 3]
+        search_toks = brand_tokens if brand_tokens else input_tokens
         candidate_indices = set()
-        for t in input_tokens:
+        for t in search_toks:
             if t in self.token_to_indices:
-                candidate_indices.update(self.token_to_indices[t])
-        
-        # إذا لم نجد مرشحين كافيين، نبحث بالبوادئ (Prefixes)
-        if len(candidate_indices) < 5:
-            for t in input_tokens:
-                prefix = t[:4]
-                if len(prefix) >= 3:
-                    for k, idxs in self.token_to_indices.items():
-                        if k.startswith(prefix):
-                            candidate_indices.update(idxs[:15])
+                candidate_indices.update(self.token_to_indices[t][:200])
 
-        if candidate_indices:
-            candidates = [self.catalog_names[i] for i in candidate_indices]
-        else:
-            candidates = self.catalog_names[:200]
+        fuzzy_toks = search_toks if len(candidate_indices) < 15 else (brand_tokens[:1] if brand_tokens else [])
+        for t in fuzzy_toks:
+            prefix = t[:4]
+            if len(prefix) >= 3:
+                for k, idxs in self.token_to_indices.items():
+                    if k == t:
+                        continue
+                    if k.startswith(prefix) or (len(t) >= 5 and len(k) >= 5 and k[0] == t[0] and difflib.SequenceMatcher(None, t, k).ratio() * 100 >= 75):
+                        candidate_indices.update(idxs[:20])
+                        if len(candidate_indices) > 400:
+                            break
 
+        if not candidate_indices:
+            return self._build_result(item, None, score=0, confidence="low", match_type="none", suggestions=[])
+
+        candidates = [self.catalog_names[i] for i in candidate_indices]
         inv_price = float(item.get("invoice_price") or 0.0)
-        generic_terms = {'cream', 'ointment', 'solution', 'spray', 'tablet', 'tab', 'capsule', 'cap', 'drops', 'suspension', 'susp', 'syrup', 'sachet', 'sachets', 'sach', 'vial', 'ampoule', 'extra', 'forte', 'plus', 'adult', 'infant', 'pediatric'}
-        distinctive_input_tokens = [t for t in input_tokens if t not in generic_terms and len(t) >= 4]
-        input_nums = set(re.findall(r'\b\d+\b', norm_en))
+        input_nums = set(re.findall(r'\b\d+\b', norm_en_s))
+        input_forms = _detect_forms(norm_en_s)
 
         RELEASE_MODIFIERS_EN = {'xr', 'sr', 'mr', 'er', 'cr', 'retard', 'la', 'xl', 'plus', 'forte', 'extra', 'max', 'hct', 'comp', 'duo', 'advance'}
         RELEASE_MODIFIERS_AR = {
             'اكس ار': 'xr', 'اس ار': 'sr', 'ام ار': 'mr', 'اي ار': 'er', 'سي ار': 'cr',
             'بلس': 'plus', 'فورت': 'forte', 'اكسترا': 'extra', 'ماكس': 'max', 'مركب': 'comp'
         }
-        
+
         input_mods = set()
         for m in RELEASE_MODIFIERS_EN:
-            if re.search(r'\b' + m + r'\b', norm_en):
+            if re.search(r'\b' + m + r'\b', norm_en_s):
                 input_mods.add(m)
         for ar_m, m_code in RELEASE_MODIFIERS_AR.items():
             if ar_m in norm_ar:
                 input_mods.add(m_code)
 
+        def _tok_sim(bt, cat_toks):
+            for ct in cat_toks:
+                if ct == bt:
+                    return 100
+                if len(bt) >= 5 and len(ct) >= 5 and (ct.startswith(bt) or bt.startswith(ct)):
+                    return 92
+                if abs(len(ct) - len(bt)) <= 2 and ct[0] == bt[0]:
+                    r = difflib.SequenceMatcher(None, bt, ct).ratio() * 100
+                    if r >= 78:
+                        return r
+            return 0
+
         scored_matches = []
         for cat_ar, cat_en, prod in candidates:
-            sc_en = max(token_sort_ratio(norm_en, cat_en), token_set_ratio(norm_en, cat_en)) if cat_en else 0
+            cat_en_s = _norm_en_strict(prod.get("name_en") or prod.get("name") or cat_en)
+            cat_toks = (cat_en_s + " " + cat_ar).split()
+
+            matched_brands = 0
+            if brand_tokens:
+                for bt in brand_tokens:
+                    if _tok_sim(bt, cat_toks) >= 78:
+                        matched_brands += 1
+                if matched_brands == 0:
+                    continue
+                if _tok_sim(brand_tokens[0], cat_toks) < 78 and (len(brand_tokens) < 2 or _tok_sim(brand_tokens[1], cat_toks) < 82):
+                    continue
+
+            sc_en = max(token_sort_ratio(norm_en_s, cat_en_s), token_set_ratio(norm_en_s, cat_en_s)) if cat_en_s else 0
             sc_ar = max(token_sort_ratio(norm_ar, cat_ar), token_set_ratio(norm_ar, cat_ar)) if cat_ar else 0
             sc = max(sc_en, sc_ar)
 
-            # تعزيز النتيجة للكلمات الدوائية والعلامات التجارية المميزة
-            cat_text_lower = (cat_ar + " " + cat_en).lower()
-            matching_distinctive = sum(1 for dt in distinctive_input_tokens if dt in cat_text_lower)
-            if matching_distinctive > 0:
-                sc += min(20, matching_distinctive * 10)
+            if matched_brands > 0:
+                sc += min(18, matched_brands * 10)
 
-            # فحص ومطابقة محددات التركيبات والتحرر الدوائي (مثل XR, Forte, Plus):
+            cat_forms = _detect_forms(cat_en_s)
+            form_conflict = False
+            if input_forms and cat_forms:
+                if not (input_forms & cat_forms):
+                    sc -= 35
+                    form_conflict = True
+                else:
+                    sc += 8
+
             cat_mods = set()
             for m in RELEASE_MODIFIERS_EN:
-                if re.search(r'\b' + m + r'\b', cat_en.lower()):
+                if re.search(r'\b' + m + r'\b', cat_en_s):
                     cat_mods.add(m)
             for ar_m, m_code in RELEASE_MODIFIERS_AR.items():
                 if ar_m in cat_ar:
                     cat_mods.add(m_code)
 
-            if input_mods != cat_mods:
-                # عقوبة حاسمة لاختلاف نوع التركيبة الدوائية (مثل جلوكوفاج عادي مقابل جلوكوفاج XR)
-                sc -= 35
-            elif input_mods and input_mods == cat_mods:
-                # تعزيز التطابق عند وجود نفس المحدد الدوائي الصريح
-                sc += 20
+            same_mods = (input_mods == cat_mods)
+            if not same_mods:
+                sc -= 30
+            elif input_mods:
+                sc += 15
 
-            if sc >= 40:
-                # مطابقة الأرقام والتركيزات والأحجام (مثل 30gm مقابل 75gm)
-                cat_nums = set(re.findall(r'\b\d+\b', cat_en))
+            cat_nums = set(re.findall(r'\b\d+\b', cat_en_s))
+            num_conflict = False
+            if input_nums and cat_nums:
                 common_nums = input_nums & cat_nums
-                if common_nums:
-                    sc += min(15, len(common_nums) * 8)
-                elif input_nums and cat_nums and not common_nums:
-                    sc -= 15
+                missing_in_cat = input_nums - cat_nums
+                extra_in_cat = cat_nums - input_nums
+                if not common_nums:
+                    sc -= 28
+                    num_conflict = True
+                elif missing_in_cat and extra_in_cat:
+                    sc -= 22
+                    num_conflict = True
+                else:
+                    sc += min(12, len(common_nums) * 6)
 
-                # أخذ السعر في الاعتبار مع الاسم:
-                # إذا تطابق سعر الفاتورة مع سعر كرت الصنف (البيع أو التكلفة) يحصل الصنف على دفعة قوية لحسم المطابقة
-                if inv_price > 0 and prod.get("selling_price"):
-                    sell_p = float(prod.get("selling_price") or 0.0)
-                    cost_p = float(prod.get("cost_price") or 0.0)
-                    if abs(inv_price - sell_p) < 0.05:
-                        sc += 35
-                    elif abs(inv_price - sell_p) < 0.5:
-                        sc += 15
-                    elif cost_p > 0 and abs(inv_price - cost_p) < 0.05:
-                        sc += 25
-                
-            if sc >= 35:
-                scored_matches.append((sc, prod))
+            if inv_price > 0 and prod.get("selling_price") and not form_conflict and not num_conflict:
+                sell_p = float(prod.get("selling_price") or 0.0)
+                cost_p = float(prod.get("cost_price") or 0.0)
+                if abs(inv_price - sell_p) < 0.05:
+                    sc += 20
+                elif abs(inv_price - sell_p) < 0.5:
+                    sc += 10
+                elif cost_p > 0 and abs(inv_price - cost_p) < 0.05:
+                    sc += 15
+
+            final_sc = max(0, min(100, int(round(sc))))
+            if final_sc >= 40:
+                scored_matches.append((final_sc, prod, form_conflict, num_conflict, same_mods))
 
         scored_matches.sort(key=lambda x: x[0], reverse=True)
 
         if scored_matches:
-            top_score, top_prod = scored_matches[0]
+            top_score, top_prod, form_conflict, num_conflict, same_mods = scored_matches[0]
+            is_confident = (top_score >= 82 and not form_conflict and not num_conflict and same_mods)
+            sugg_src = scored_matches[1:4] if is_confident else scored_matches[0:4]
             suggestions = []
-            for sc, alt_prod in scored_matches[1:4]:
+            for sc, alt_prod, _, _, _ in sugg_src:
                 suggestions.append({
                     "code": alt_prod["code"],
                     "gtin": alt_prod.get("gtin", ""),
@@ -460,19 +544,11 @@ class SmartMatcher:
                     "score": sc
                 })
 
-            confidence = "high" if top_score >= 80 else ("medium" if top_score >= 60 else "low")
-            match_type = "fuzzy_high" if top_score >= 80 else ("fuzzy_medium" if top_score >= 60 else "none")
+            if is_confident:
+                return self._build_result(item, top_prod, score=top_score, confidence="high", match_type="fuzzy_high", suggestions=suggestions)
+            return self._build_result(item, None, score=0, confidence="low", match_type="none", suggestions=suggestions)
 
-            return self._build_result(
-                item,
-                top_prod if top_score >= 45 else None,
-                score=top_score,
-                confidence=confidence,
-                match_type=match_type,
-                suggestions=suggestions
-            )
-
-        return self._build_result(item, None, score=0, confidence="low", match_type="none")
+        return self._build_result(item, None, score=0, confidence="low", match_type="none", suggestions=[])
 
     def _build_result(self, item: Dict[str, Any], matched: Optional[Dict[str, Any]], 
                       score: int, confidence: str, match_type: str, suggestions: List[Dict[str, Any]] = None) -> Dict[str, Any]:
@@ -566,8 +642,8 @@ class SmartMatcher:
             "item_code": str(item.get("item_code") or "").strip(),
             "invoice_code": str(item.get("item_code") or "").strip(),
             
-            # بيانات الصنف المطابق من كرت الصنف (الاسم الإنجليزي هو الأساس المعتمد)
-            "matched_code": str(matched["code"] if matched else (clean_numeric_code(item.get("item_code")) or clean_numeric_code(item.get("barcode")))).strip(),
+            # بيانات الصنف المطابق من كرت الصنف (إذا لم يطابق: الكود فارغ والاسم يظل مسمى الفاتورة الأصلي بنفس الترتيب!)
+            "matched_code": str(matched["code"]).strip() if matched else "",
             "matched_gtin": matched.get("gtin", "") if matched else item.get("gtin", ""),
             "matched_barcode": matched.get("barcode", "") if matched else item.get("barcode", ""),
             "matched_name_ar": matched.get("name_ar", "") if matched else "",
