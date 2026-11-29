@@ -353,7 +353,7 @@ class SmartMatcher:
 
         def _norm_en_strict(s):
             s = normalize_english(s or "")
-            s = re.sub(r'(\d)(mg|mcg|gm|g|ml|l|iu|fctabs?|tabs?|tablets?|caps?|capsules?|pcs|sachets?|sach|drps?|drops|spr|spy|spray)\b', r'\1 \2', s)
+            s = re.sub(r'(\d)(mg|mcg|gm|g|ml|l|iu|fctabs?|tabs?|tablets?|caps?|capsules?|pcs|sachets?|sach|drps?|drops|spr|spy|spray|s)\b', r'\1 \2', s)
             s = re.sub(r'\b(?:fctabs?|tabs?|tablets?)\b', 'tablet', s)
             s = re.sub(r'\b(?:caps?|capsules?)\b', 'capsule', s)
             s = re.sub(r'\b(?:syrps?|syr|syp|syrups?)\b', 'syrup', s)

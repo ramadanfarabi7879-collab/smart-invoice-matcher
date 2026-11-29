@@ -45,8 +45,8 @@
         s = s.replace(/\bb&w\b/gi, 'black white');
         s = s.toLowerCase();
         s = s.replace(/[^a-z0-9\s]/g, ' ');
-        // فصل الأرقام الملتصقة بالوحدات (مثل 5mg -> 5 mg، 100ml -> 100 ml، 30cap -> 30 cap، 20tab -> 20 tab)
-        s = s.replace(/(\d)(mg|mcg|gm|g|ml|l|iu|fctabs?|tabs?|tablets?|caps?|capsules?|pcs|sachets?|sach|drps?|drops|spr|spy|spray)\b/g, '$1 $2');
+        // فصل الأرقام الملتصقة بالوحدات (مثل 5mg -> 5 mg، 100ml -> 100 ml، 30cap -> 30 cap، 10s -> 10 s)
+        s = s.replace(/(\d)(mg|mcg|gm|g|ml|l|iu|fctabs?|tabs?|tablets?|caps?|capsules?|pcs|sachets?|sach|drps?|drops|spr|spy|spray|s)\b/g, '$1 $2');
         // توحيد اختصارات الأدوية والمستحضرات الشائعة لدى مختلف الموردين لمطابقة مستقلة عن الترتيب
         s = s
             .replace(/\b(?:fctabs?|tabs?|tablets?)\b/g, 'tablet')
@@ -569,7 +569,8 @@
             if (brandTok.length >= 5 && ct.length >= 5 && (ct.startsWith(brandTok) || brandTok.startsWith(ct))) return 92;
             if (Math.abs(ct.length - brandTok.length) <= 2 && ct[0] === brandTok[0]) {
                 const sim = sequenceRatio(brandTok, ct);
-                if (sim >= 78) return sim;
+                const minSim = (brandTok.length >= 6 && Math.abs(ct.length - brandTok.length) <= 1) ? 70 : 78;
+                if (sim >= minSim) return Math.max(sim, 80);
             }
         }
         return 0;
@@ -717,7 +718,7 @@
             if (pref.length >= 3) {
                 for (const [k, idxs] of state.tokenToIndices.entries()) {
                     if (k === t) continue;
-                    if (k.startsWith(pref) || (t.length >= 5 && k.length >= 5 && k[0] === t[0] && sequenceRatio(t, k) >= 75)) {
+                    if (k.startsWith(pref) || (t.length >= 5 && k.length >= 5 && k[0] === t[0] && sequenceRatio(t, k) >= 70)) {
                         for (let j = 0; j < Math.min(idxs.length, 20); j++) candidateIndices.add(idxs[j]);
                         if (candidateIndices.size > 400) break;
                     }
