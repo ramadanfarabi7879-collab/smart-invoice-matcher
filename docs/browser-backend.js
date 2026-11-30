@@ -45,8 +45,9 @@
         s = s.replace(/\bb&w\b/gi, 'black white');
         s = s.toLowerCase();
         s = s.replace(/[^a-z0-9\s]/g, ' ');
-        // فصل الأرقام الملتصقة بالوحدات (مثل 5mg -> 5 mg، 100ml -> 100 ml، 30cap -> 30 cap، 10s -> 10 s)
-        s = s.replace(/(\d)(mg|mcg|gm|g|ml|l|iu|fctabs?|tabs?|tablets?|caps?|capsules?|pcs|sachets?|sach|drps?|drops|spr|spy|spray|s)\b/g, '$1 $2');
+        // فصل الحروف الملتصقة بالأرقام (مثل tenoryl10 -> tenoryl 10 و 3ovls -> 3 ovls و 5mg -> 5 mg)
+        s = s.replace(/([a-z]{3,})(\d)/g, '$1 $2');
+        s = s.replace(/(\d)(mg|mcg|gm|g|ml|l|iu|fctabs?|tabs?|tablets?|caps?|capsules?|pcs|sachets?|sach|drps?|drops|spr|spy|spray|ovls?|ovules?|s)\b/g, '$1 $2');
         // توحيد 1000 mg <-> 1 gm و 500 mg وغيرها
         s = s.replace(/\b1000\s*mg\b/g, '1 gm').replace(/\b1\s*g\b/g, '1 gm');
         // توحيد اختصارات الأدوية والمستحضرات الشائعة لدى مختلف الموردين لمطابقة مستقلة عن الترتيب
@@ -62,7 +63,8 @@
             .replace(/\bdrps?\b/g, 'drops')
             .replace(/\bamp\b/g, 'ampoule')
             .replace(/\binj\b/g, 'injection')
-            .replace(/\bsupp\b/g, 'suppository')
+            .replace(/\b(?:supp|ovls?|ovules?)\b/g, 'suppository')
+            .replace(/\bemulgel\b/g, 'gel')
             .replace(/\bsach\b/g, 'sachets')
             .replace(/\b(?:eff|effervescent)\b/g, 'soluble')
             .replace(/\b(?:nub|neb)\b/g, 'neb')
@@ -565,14 +567,38 @@
         return Array.from(new Set(out));
     }
 
+    function editDistance(a, b) {
+        const m = a.length, n = b.length;
+        if (Math.abs(m - n) > 2) return 99;
+        let prev = Array.from({ length: n + 1 }, (_, j) => j);
+        for (let i = 1; i <= m; i++) {
+            const cur = [i];
+            for (let j = 1; j <= n; j++) {
+                cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+            }
+            prev = cur;
+        }
+        return prev[n];
+    }
+
     function tokenMatchesCatalog(brandTok, catTokenList) {
         for (const ct of catTokenList) {
             if (ct === brandTok) return 100;
             if (brandTok.length >= 5 && ct.length >= 5 && (ct.startsWith(brandTok) || brandTok.startsWith(ct))) return 92;
-            if (Math.abs(ct.length - brandTok.length) <= 2 && ct[0] === brandTok[0]) {
-                const sim = sequenceRatio(brandTok, ct);
-                const minSim = (brandTok.length >= 6 && Math.abs(ct.length - brandTok.length) <= 1) ? 70 : 78;
-                if (sim >= minSim) return Math.max(sim, 80);
+            // دعم الأسماء الملتصقة في OCR مثل GYNOMIKOZAL <-> MIKOZAL
+            if (brandTok.length >= 7 && ct.length >= 5 && brandTok.includes(ct)) return 90;
+            if (ct.length >= 7 && brandTok.length >= 5 && ct.includes(brandTok)) return 90;
+            if (Math.abs(ct.length - brandTok.length) <= 2) {
+                const ed = editDistance(brandTok, ct);
+                // حرف واحد مختلف في كلمة >= 6 حروف (مثل ATROSQL <-> ATROSOL أو ASPIRIN <-> ASPRIN)
+                if (brandTok.length >= 6 && ed === 1) return 88;
+                // حرفان مختلفان في كلمة طويلة >= 8 حروف (مثل OEXTROKUS <-> DEXTROKUF)
+                if (brandTok.length >= 8 && ed <= 2) return 82;
+                if (ct[0] === brandTok[0]) {
+                    const sim = sequenceRatio(brandTok, ct);
+                    const minSim = (brandTok.length >= 6 && Math.abs(ct.length - brandTok.length) <= 1) ? 70 : 78;
+                    if (sim >= minSim) return Math.max(sim, 80);
+                }
             }
         }
         return 0;
@@ -607,7 +633,7 @@
             costPrice = parseFloatSafe(matched.cost_price);
         }
         // صمام أمان محاسبي للفواتير المصورة (OCR) فقط: لو كان السعر المستخرج من السكان أكبر بكثير من سعر بيع الصنف وكان لدينا خصم على السطر -> استخدم السعر الصافي الصحيح!
-        if (item._isScanned) {
+        if (item._isScanned && !item._verifiedAccounting) {
             if (item._subDiscAmt > 0 && sellingPrice > item._subDiscAmt && (costPrice <= 0 || costPrice > sellingPrice * 1.12)) {
                 costPrice = Number((sellingPrice - item._subDiscAmt).toFixed(2));
             } else if (sellingPrice > 0 && d1 > 0 && d1 < 95 && costPrice > sellingPrice * 1.12) {
@@ -666,10 +692,10 @@
             if (emb) for (const e of emb) candidatesBc.push(e);
         }
 
-        // دالة أمان عالمية: أكواد الموردين القصيرة (3-6 أرقام مثل 1226 أو 4210) تختلف من شركة لأخرى، فلا نقبل تطابقها مع كود صيدليتنا إلا إذا توافق الاسم!
+        // دالة أمان عالمية: أكواد الموردين الداخلية (3-7 أرقام مثل 1226 أو 1010402) تختلف من شركة لأخرى، فلا نقبل تطابقها إلا إذا توافق الاسم!
         const isCodeMatchCompatibleWithName = (prod, codeStr) => {
             if (!prod || !rawName) return true;
-            if (String(codeStr || '').length >= 7) return true; // باركود/كود دولي طويل (>= 7 أرقام)
+            if (String(codeStr || '').length >= 8) return true; // باركود دولي طويل (>= 8 أرقام: EAN-8 / UPC-12 / EAN-13 / GTIN-14)
             const inWords = (normalizeEnglish(rawName) + ' ' + normalizeArabic(rawName))
                 .split(/\s+/).filter(w => w.length >= 4 && !/^\d+$/.test(w) && !GENERIC_TERMS.has(w));
             if (inWords.length === 0) return true;
@@ -736,16 +762,21 @@
                 for (let k = 0; k < idxs.length && k < 200; k++) candidateIndices.add(idxs[k]);
             }
         }
-        // البحث بالبوادئ والتشابه الإملائي للعلامة التجارية الأولى دائماً (لالتقاط أخطاء الإملاء في الكتالوج مثل ASPIRIN <-> ASPRIN)
-        const fuzzyLookupToks = candidateIndices.size < 15 ? searchToks : (brandTokens.length > 0 ? [brandTokens[0]] : []);
+        // البحث بالبوادئ والتشابه الإملائي للعلامة التجارية (لالتقاط أخطاء الإملاء في الكتالوج أو الـ OCR مثل ASPIRIN<->ASPRIN و ATROSQL<->ATROSOL و OEXTROKUS<->DEXTROKUF و GYNOMIKOZAL<->MIKOZAL)
+        const fuzzyLookupToks = candidateIndices.size < 15 ? searchToks : (brandTokens.length > 0 ? brandTokens.slice(0, 2) : []);
         for (const t of fuzzyLookupToks) {
             const pref = t.slice(0, 4);
             if (pref.length >= 3) {
                 for (const [k, idxs] of state.tokenToIndices.entries()) {
                     if (k === t) continue;
-                    if (k.startsWith(pref) || (t.length >= 5 && k.length >= 5 && k[0] === t[0] && sequenceRatio(t, k) >= 70)) {
+                    const hit = k.startsWith(pref)
+                        || (t.length >= 7 && k.length >= 5 && t.includes(k))
+                        || (t.length >= 6 && k.length >= 6 && Math.abs(t.length - k.length) <= 1 && editDistance(t, k) === 1)
+                        || (t.length >= 8 && k.length >= 8 && Math.abs(t.length - k.length) <= 2 && editDistance(t, k) <= 2)
+                        || (t.length >= 5 && k.length >= 5 && k[0] === t[0] && sequenceRatio(t, k) >= 70);
+                    if (hit) {
                         for (let j = 0; j < Math.min(idxs.length, 20); j++) candidateIndices.add(idxs[j]);
-                        if (candidateIndices.size > 400) break;
+                        if (candidateIndices.size > 450) break;
                     }
                 }
             }
@@ -839,12 +870,14 @@
                     sc -= 28;
                     numConflict = true;
                 } else if (missingInCat.length > 0 && extraInCat.length > 0) {
-                    // يوجد رقم مختلف بين الفاتورة وكرت الصنف (مثل 30 قرص مقابل 60 قرص أو 20مل مقابل 75مل)
-                    // استثناء الأرقام المركبة المزدوجة في الفاتورة (مثل 250/300mg في ريلاكسون عندما يكون الكرت بدون تركيز)
-                    const onlyInPackOrStrength = missingInCat.some(n => extraInCat.some(c => Number(n) !== Number(c)));
-                    if (onlyInPackOrStrength) {
+                    // تعارض فعلي فقط إذا كان الرقم المختلف كبيراً/تركيزاً حقيقياً (ليس رقم 1 أو 0 مثل 1MG أو 0.3%)
+                    const sigMiss = missingInCat.filter(n => Number(n) >= 2);
+                    const sigExtra = extraInCat.filter(n => Number(n) >= 2);
+                    if (sigMiss.length > 0 && sigExtra.length > 0 && commonNums === 1 && sigMiss.some(m => sigExtra.some(x => Number(m) !== Number(x)))) {
                         sc -= 22;
                         numConflict = true;
+                    } else {
+                        sc += Math.min(10, commonNums * 5);
                     }
                 } else {
                     sc += Math.min(12, commonNums * 6);
@@ -2487,6 +2520,10 @@
             const visualOcrItems = extractItemsUsingVisualColumns(ocrRes.pagesVisualRows);
             // ثانياً: محرك الجداول المصوّرة العمودية العالمي (يفصل بيانات المورد العلوية عند الشريط الفاصل ويقرأ الأصناف المتراصة طولياً 1-أو-2 سطر!)
             const scannedColItems = parseScannedColumnarTable(ocrRes.pagesVisualRows, ocrRes.pagesMeta);
+            // إنقاذ تلقائي فائق الدقة (PSM 7) لأي صف مالي مؤكد شُوّه اسمه الإنجليزي بفعل القلم أو خط الجدول!
+            if (scannedColItems.some(it => it._rescueBox)) {
+                await rescueGarbledScannedItemNames(scannedColItems, ocrRes.pagesMeta);
+            }
             if (scannedColItems.length >= Math.max(2, visualOcrItems.length)) {
                 items = scannedColItems;
             } else if (visualOcrItems.length > 0) {
@@ -2599,8 +2636,64 @@
         return window.Tesseract;
     }
 
-    // تجهيز صورة الفاتورة المصورة للـ OCR: إزالة خطوط الجدول الرفيعة فقط (مع الحفاظ على ترويسة الجدول المظللة!) + تباين تكيّفي لكل سطر + كشف الشريط الفاصل بين بيانات المورد وجدول الأصناف
+    // تعديل ميل الصفحات الممسوحة ضوئياً تلقائياً (Auto-Deskew ±3.5°) لضمان محاذاة يمين ويسار كل صف 100%
+    function estimateAndDeskewCanvas(srcCanvas) {
+        const sw = 360;
+        const sh = Math.round(srcCanvas.height * (sw / Math.max(srcCanvas.width, 1)));
+        const sc = document.createElement('canvas');
+        sc.width = sw; sc.height = sh;
+        const sctx = sc.getContext('2d', { willReadFrequently: true });
+        sctx.drawImage(srcCanvas, 0, 0, sw, sh);
+        const sd = sctx.getImageData(0, 0, sw, sh).data;
+        const pts = [];
+        for (let y = Math.floor(sh * 0.22); y < Math.floor(sh * 0.90); y++) {
+            for (let x = Math.floor(sw * 0.05); x < Math.floor(sw * 0.95); x++) {
+                const idx = (y * sw + x) * 4;
+                const r = sd[idx], g = sd[idx + 1], b = sd[idx + 2];
+                if ((b - r >= 18 && b - g >= 8) || (r - b >= 28 && r - g >= 20)) continue;
+                const lum = (r * 77 + g * 150 + b * 29) >> 8;
+                if (lum < 175) pts.push(x - sw / 2, y - sh / 2);
+            }
+        }
+        if (pts.length < 400) return 0;
+        let bestAngle = 0, bestVar = -1;
+        const bins = new Int32Array(sh + 40);
+        const midY = Math.floor(sh / 2) + 20;
+        for (let deg = -3.5; deg <= 3.501; deg += 0.25) {
+            const rad = deg * Math.PI / 180;
+            const sinA = Math.sin(rad), cosA = Math.cos(rad);
+            bins.fill(0);
+            for (let k = 0; k < pts.length; k += 2) {
+                const ry = Math.round(pts[k] * sinA + pts[k + 1] * cosA) + midY;
+                if (ry >= 0 && ry < bins.length) bins[ry]++;
+            }
+            let v = 0;
+            for (let i = 0; i < bins.length; i++) v += bins[i] * bins[i];
+            if (v > bestVar) { bestVar = v; bestAngle = deg; }
+        }
+        if (Math.abs(bestAngle) < 0.25) return 0;
+
+        // تدوير الصورة بمقدار الميل المكتشف
+        const tmp = document.createElement('canvas');
+        tmp.width = srcCanvas.width; tmp.height = srcCanvas.height;
+        tmp.getContext('2d').drawImage(srcCanvas, 0, 0);
+        const ctx = srcCanvas.getContext('2d');
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, srcCanvas.width, srcCanvas.height);
+        ctx.save();
+        ctx.translate(srcCanvas.width / 2, srcCanvas.height / 2);
+        ctx.rotate(bestAngle * Math.PI / 180);
+        ctx.drawImage(tmp, -srcCanvas.width / 2, -srcCanvas.height / 2);
+        ctx.restore();
+        return bestAngle;
+    }
+
+    // تجهيز صورة الفاتورة المصورة للـ OCR:
+    // 1. تعديل ميل الصفحة (Auto-Deskew)
+    // 2. إزالة علامات القلم الأزرق والأحمر والأختام الملونة فوق الأسعار والأسماء!
+    // 3. إزالة خطوط الجدول الرفيعة فقط (مع الحفاظ على ترويسة الجدول المظللة!) + تباين تكيّفي لكل سطر
     function preprocessCanvasForOcr(canvas) {
+        estimateAndDeskewCanvas(canvas);
         const ctx = canvas.getContext('2d', { willReadFrequently: true });
         const W = canvas.width;
         const H = canvas.height;
@@ -2608,8 +2701,27 @@
         const d = imgData.data;
         const gray = new Uint8Array(W * H);
         for (let i = 0, j = 0; i < d.length; i += 4, j++) {
-            gray[j] = (d[i] * 77 + d[i + 1] * 150 + d[i + 2] * 29) >> 8;
+            const r = d[i], g = d[i + 1], b = d[i + 2];
+            // إزالة حبر القلم الأزرق (علامات الصح والأختام) والحبر الأحمر تماماً قبل الـ OCR!
+            const isBluePen = (b - r >= 18) && (b - g >= 8);
+            const isRedPen = (r - b >= 28) && (r - g >= 20);
+            gray[j] = (isBluePen || isRedPen) ? 255 : ((r * 77 + g * 150 + b * 29) >> 8);
         }
+
+        // حفظ نسخة رمادية نظيفة (مُزال منها القلم الأزرق/الأحمر فقط دون تباين حاد) لاستخدامها في الإنقاذ الدقيق لأسماء الأصناف المشوّهة
+        const cleanCanvas = document.createElement('canvas');
+        cleanCanvas.width = W;
+        cleanCanvas.height = H;
+        const cleanCtx = cleanCanvas.getContext('2d');
+        const cleanImg = cleanCtx.createImageData(W, H);
+        const cd = cleanImg.data;
+        for (let idx = 0; idx < gray.length; idx++) {
+            const v = gray[idx];
+            const di = idx * 4;
+            cd[di] = cd[di + 1] = cd[di + 2] = v;
+            cd[di + 3] = 255;
+        }
+        cleanCtx.putImageData(cleanImg, 0, 0);
 
         // 1. كشف الشريط المظلل الفاصل لترويسة الجدول (يقع دائماً أسفل بيانات المورد في الربع العلوي 12%..45% من الصفحة)
         const rowGrayFrac = new Float32Array(H);
@@ -2696,7 +2808,7 @@
             }
         }
         ctx.putImageData(imgData, 0, 0);
-        return { W, H, shadedBand };
+        return { W, H, shadedBand, cleanCanvas };
     }
 
     function tesseractDataToVisualRows(data) {
@@ -2767,22 +2879,39 @@
     // قاعدة ثابتة (طلب المستخدم #2): بيانات المورد أعلى الفاتورة -> فاصل ترويسة الجدول -> صفوف الأصناف الطولية أسفل الفاصل حتى تذييل الإجمالي!
     function parseScannedColumnarTable(pagesVisualRows, pagesMeta = []) {
         const allItems = [];
-        const headerSignalRe = /(item\s*name|tem\s*[mn]ame|itan\s*name|item[\s._]*no|description|unit\s*price|public\s*price|final\s*t[oa]t|first\s*taal|vat\s*%|%vat|\bqty\b|quantity|disc\s*1|barcode|batch|expiry|اسم\s*الصنف|الكمية|السعر|الاجمالي|الضريبة)/i;
-        const footerStopRe = /(grand\s*total|net\s*total|invoice\s*total|total\s*amount|total\s*before|total\s*after|sub\s*total|subtotal|amount\s*due|balance\s*due|scanned\s*by|camera\s*scanner|camscanner|bank\s*details|iban|receiver\s*signature|اجمالي\s*الفاتور|صافي\s*الفاتور|فقط\s*لا\s*غير)/i;
-        const pharmaTokenRe = /\b(\d+(?:\.\d+)?\s*(?:MG|MCG|GM|G|ML|L|IU|%|TAB|TABS|CAP|CAPS|FCTAB|SACH|AMP|VIAL|PC|PCS|PACK|DROP|DROPS)|SYRUP|SUSP|SPRAY|DROPS|CREAM|GEL|LOTION|OINT|SHAMPOO|WASH|SOAP|POWDER|SOLUTION|TABLET|CAPSULE|INJ|NASAL|ORAL|TOPICAL|FORTE|PLUS|EXTRA|ADULT|CHILD|OMEGA|VIT|VITAMIN|PROTECT|MENTHOL|MELATONIN|ASPIRIN|AUGMENTIN|CLARITINE|OTRIVIN|SOLPADEINE|PANADOL|MEGAMOX|KLACID|KLAVOX|AERIUS|DISPRIN|DIZINIL|FEROGLOBIN|PROSPAN|PULMICORT|RELAXON|THIOTACID|TABOCINE|TRIOPAN|SOLVEX|NEUROVIT|MUCOSOLVAN|MENTEX|KAFOSED|PREDO|NEORIN|NEVOTIC|COXICAM|EZIPAN|EXYLIN|DRAMYLIN|FENAM|GUAPHAN|DEXTROKUF|PROPOLSAFT|AQUAMARINE|SALINOSE)\b/i;
+        const headerSignalRe = /(item\s*name|tem\s*[mn]ame|itan\s*name|item[\s._]*no|item\s*code|mem\s*code|exp\s*date|exppate|description|descmption|unit\s*price|unit\s*pric|public\s*price|final\s*t[oa]t|first\s*taal|total\s*price|vat\s*%|%vat|\bqty\b|quantity|disc\s*1|barcode|batch|expiry|اسم\s*الصنف|بيان\s*الصنف|الكمية|السعر|الاجمالي|الضريبة)/i;
+        const footerStopRe = /(grand\s*total|net\s*total|invoice\s*total|total\s*amount|total\s*before|total\s*after|sub\s*total|subtotal|amount\s*due|balance\s*due|scanned\s*by|camera\s*scanner|camscanner|bank\s*details|iban|receiver\s*signature|store\s*manager|salesman\s*-|اجمالي\s*الفاتور|صافي\s*الفاتور|فقط\s*لا\s*غير)/i;
+        const pharmaTokenRe = /\b(\d+(?:\.\d+)?\s*(?:MG|MCG|GM|G|ML|L|IU|%|TAB|TABS|CAP|CAPS|FCTAB|SACH|AMP|VIAL|PC|PCS|PACK|DROP|DROPS|OVLS?|OVULES?)|SYRUP|SYP|SUSP|SPRAY|DROPS|CREAM|GEL|EMULGEL|LOTION|OINT|SHAMPOO|WASH|SOAP|POWDER|SOLUTION|TABLET|CAPSULE|INJ|NASAL|ORAL|TOPICAL|FORTE|PLUS|EXTRA|ADULT|CHILD|OMEGA|VIT|VITAMIN|PROTECT|MENTHOL|PEPPERMINT|MELATONIN|ASPIRIN|AUGMENTIN|CLARITINE|OTRIVIN|SOLPADEINE|PANADOL|MEGAMOX|KLACID|KLAVOX|AERIUS|DISPRIN|DIZINIL|FEROGLOBIN|PROSPAN|PULMICORT|RELAXON|THIOTACID|TABOCINE|TRIOPAN|SOLVEX|NEUROVIT|MUCOSOLVAN|MENTEX|KAFOSED|PREDO|NEORIN|NEVOTIC|COXICAM|EZIPAN|EXYLIN|DRAMYLIN|FENAM|GUAPHAN|DEXTROKUF|PROPOLSAFT|AQUAMARINE|SALINOSE|ATROSOL|ATROSQL|AVALON|AVOTRENE|EZILAX|GAVISCON|MIKOZAL|GYNOMIKOZAL|HYFRESH|URIC|PROF|REPARIL|SINEO|TENORYL|FENISTIL)\b/i;
 
         function isFooterRow(txt, canvasY, H) {
             if (!txt) return false;
             if (footerStopRe.test(txt)) return true;
-            // سطر ترقيم الصفحة أسفل الفاتورة مثل "1/3 22/11/2026" أو "2/3 22/11/2026"
+            // سطر ترقيم الصفحة أسفل الفاتورة مثل "Page 1 of 2" أو "1/3 22/11/2026"
+            if (/\bpage\s*\d+\s*of\s*\d+\b/i.test(txt)) return true;
             if (/\b\d{1,2}\s*\/\s*\d{1,2}\s+\d{1,2}[\/\-1]\d{1,2}[\/\-1]20\d{2}\b/.test(txt)) return true;
-            // سطر ملخص إجماليات كبير (رقمان أو أكثر بفاصلة آلاف مثل 17,076.65 و 5,699.16 بدون اسم دواء)
+            // سطر ملخص إجماليات كبير (رقمان أو أكثر بفاصلة آلاف مثل 17,076.65 و 5,699.16 بدون اسم دواء وبدون أعمدة بند فاتورة)
             const bigTotals = txt.match(/\b\d{1,3},\d{3}\.\d{2}\b/g) || [];
-            if (bigTotals.length >= 2 && !pharmaTokenRe.test(txt)) return true;
-            if (bigTotals.length >= 1 && canvasY > H * 0.45 && !/[A-Z]{4,}/.test(txt)) return true;
+            const looksLikeItemRow = pharmaTokenRe.test(txt) || /\b(EA|btach|brach|buach|batch|bach)\b/i.test(txt) || /\b\d{2}[.\-\/]202\d\b/.test(txt) || /\b\d{6,8}\b/.test(txt) || /\b0\.00?\b/.test(txt);
+            if (bigTotals.length >= 2 && !looksLikeItemRow) return true;
+            if (bigTotals.length >= 1 && canvasY > H * 0.45 && !/[A-Z]{4,}/.test(txt) && !looksLikeItemRow) return true;
             // أسفل 91% من الصفحة بدون اسم دواء واضح
             if (H > 0 && canvasY > H * 0.91 && !pharmaTokenRe.test(txt)) return true;
             return false;
+        }
+
+        // استخراج الباتش المسبوق بكلمة Batch # / Btach # / Brach # / Buch # (مثل فواتير ميادين وشركات الأدوية السعودية)
+        function extractPrefixedBatchAndCleanName(leftStr) {
+            let s = String(leftStr || '').replace(/[\u200E\u200F]/g, '').replace(/[|¦\[\]{}«»“”"'`~_=\\]/g, ' ').replace(/\s+/g, ' ').trim();
+            let batch = '';
+            const mBatch = s.match(/\b(?:b[truao]?[a-z]{1,4}\s*#|btach|bach|brach|buach|buchs?|bwcn|wcn|tach|pach|puch|rach|ach|lotacns|omuche)\s*#?\s*([A-Za-z0-9]{4,12})[,.:;]?\s+(.*)$/i);
+            if (mBatch) {
+                const bCand = mBatch[1].replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+                if (bCand.length >= 4 && /\d/.test(bCand)) {
+                    batch = bCand;
+                }
+                s = mBatch[2] || '';
+            }
+            return { batch, rest: s };
         }
 
         function cleanLeftName(rawLeft) {
@@ -2791,17 +2920,29 @@
                 .replace(/[|¦\[\]{}«»“”"'`~_=\\]/g, ' ')
                 .replace(/\s+/g, ' ')
                 .trim();
+            // إزالة بادئة الباتش والكود الملتصق بها إن وجدت (مثل "Btach # 158285 ATROSOL..." -> "ATROSOL...")
+            const pb = extractPrefixedBatchAndCleanName(s);
+            if (pb.rest && pb.rest.length >= 4) s = pb.rest;
             // إزالة رقم التسلسل أو رموز تشويش الحدود اليسرى في بداية السطر (مثل "Tl ", "Z ", "ll ", "3 ", "18 ", "n ", "a ")
             for (let pass = 0; pass < 3; pass++) {
                 s = s.replace(/^(?:\d{1,3}|[a-z]{1,2}|[A-Z]|[*+!?:;.,\-—•]+)\s+/, '').trim();
                 s = s.replace(/^(?:Tl|ll|ii|TT|IT|Ee|ik|os|ed|hd|ec|ar|ap|a1|a2)\s+/i, '').trim();
             }
-            // تصحيح فواصل الوحدات المقطوعة في OCR مثل "5M G" -> "5MG", "100M L" -> "100ML", "30cA®" -> "30CAP"
+            // تصحيح فواصل الوحدات المقطوعة وأخطاء OCR الشائعة
             s = s
                 .replace(/(\d)\s*M\s+G\b/g, '$1MG')
                 .replace(/(\d)\s*M\s+L\b/g, '$1ML')
-                .replace(/([A-Z]{3,})\s+(\d+(?:\.\d+)?(?:MG|GM|ML|TAB|TABS|CAP|CAPS))/g, '$1 $2')
-                .replace(/([A-Z]{4,})(\d+(?:\.\d+)?MG)\b/g, '$1 $2')
+                .replace(/(\d{2,4})[%#]1?G\b/gi, '$1MG')
+                .replace(/\b[G6][O0][O0]MG\b/gi, '600MG')
+                .replace(/\b(\d{1,4})[Mm][.!]?(?=\s|$)/g, '$1ML')
+                .replace(/\bOROPS\b/g, 'DROPS')
+                .replace(/\bAUP\b/g, 'AMP')
+                .replace(/([A-Z]{4,})(EMULGEL|GEL|CREAM|SYRUP|SYP|TABS?|CAPS?|DROPS|SPRAY|AMP|OVLS?)\b/g, '$1 $2')
+                .replace(/([A-Z]{4,})(GEL)(O\.|0\.)/g, '$1 $2 0.')
+                .replace(/\bO\.(\d+%)/g, '0.$1')
+                .replace(/(\d)X0(\d)[sS]ML\b/g, '$1X0.$25ML')
+                .replace(/([A-Z]{3,})\s+(\d+(?:\.\d+)?(?:MG|MCG|GM|ML|TAB|TABS|CAP|CAPS|OVLS?))/g, '$1 $2')
+                .replace(/([A-Z]{4,})(\d+(?:\.\d+)?(?:MG|MCG))\b/g, '$1 $2')
                 .replace(/\b30cA[®P]?\b/gi, '30CAP')
                 .replace(/\bSML\b/g, '5ML')
                 .replace(/\b15MG[\\/]5ML\b/gi, '15MG/5ML')
@@ -2813,6 +2954,19 @@
                 .replace(/\b360CAP\b/g, '3 60CAP')
                 .replace(/\bAERIUSSMG\b/g, 'AERIUS 5MG')
                 .replace(/\bNEORIN\s+SMG\b/g, 'NEORIN 5MG')
+                .replace(/\bATROSQL\b/g, 'ATROSOL')
+                .replace(/\bOEXTROKU[FS]\b/g, 'DEXTROKUF')
+                .replace(/\bJvaow\b/gi, 'AVALON')
+                .replace(/\bCYNO\b/g, 'GYNO')
+                .replace(/\bMIKCZAL\b/g, 'MIKOZAL')
+                .replace(/\bGYNOMIKOZAL\b/g, 'GYNO MIKOZAL')
+                .replace(/\b30VLS\b/g, '3 OVLS')
+                .replace(/\b(?:40|HO|MO|N0)\s+URIC\b/g, 'NO URIC')
+                .replace(/\b(\d{1,3})\s+TAG\b/g, '$1 TAB')
+                .replace(/\bORA!\s+DROPS\b/g, 'ORAL DROPS')
+                .replace(/\s*\(?f?enis[a-z!]*\)?(?:\s+[A-Z])?\s*$/gi, '')
+                .replace(/\bTENORYL10\b/g, 'TENORYL 10')
+                .replace(/\bTENORVL/g, 'TENORYL')
                 .replace(/\s+/g, ' ')
                 .trim();
             return s;
@@ -2827,12 +2981,13 @@
             if (/\b\d{1,2}[\/\-]\d{1,2}[\/\-]20\d{2}\b/.test(cleanName) && !pharmaTokenRe.test(cleanName)) return false;
 
             const upperWords = (cleanName.match(/\b[A-Z]{3,}\b/g) || []).filter(w => !/^(THE|AND|FOR|VAT|TAX|NET|QTY|INV|GLN|NO|CO|LLC|LTD|SAR|SR|ITEM|NAME|TOTAL|FINAL|PRICE|DISC|BATCH|EXP|DATE|PAGE)$/.test(w));
+            const longUpperWords = upperWords.filter(w => w.length >= 4);
             const hasPharma = pharmaTokenRe.test(cleanName);
             const alphaChars = (cleanName.match(/[A-Za-z]/g) || []).length;
             const upperChars = (cleanName.match(/[A-Z]/g) || []).length;
             // يجب أن يكون الاسم غالباً بحروف كبيرة (أسماء الأدوية الإنجليزية) أو يحتوي على دلالة دوائية/عبوة واضحة
             if (hasPharma && upperWords.length >= 1 && alphaChars >= 5) return true;
-            if (upperWords.length >= 2 && upperChars >= 7 && (upperChars / Math.max(alphaChars, 1)) >= 0.65) return true;
+            if (longUpperWords.length >= 1 && upperWords.length >= 2 && upperChars >= 7 && (upperChars / Math.max(alphaChars, 1)) >= 0.65) return true;
             return false;
         }
 
@@ -2912,7 +3067,226 @@
             let startIdx = headerEndIdx !== -1 ? (headerEndIdx + 1) : 0;
             const minBodyY = shadedBand ? Math.max(shadedBand[1] - 5, H * 0.17) : (headerEndIdx !== -1 ? (-vRows[headerEndIdx].y) : H * 0.18);
 
+            // اكتشاف مواضع الأعمدة الديناميكية من سطر الترويسة (يعمل مع أي شركة مهما كان ترتيب أعمدتها — مثل ميادين، القواسم، تامر، إلخ!)
+            let dynCols = null;
+            if (headerEndIdx !== -1) {
+                const hRow = vRows[Math.max(0, headerEndIdx - 1)];
+                const hRow2 = vRows[headerEndIdx];
+                const hSpans = [...(hRow ? hRow.spans : []), ...(hRow2 && hRow2 !== hRow ? hRow2.spans : [])];
+                const normHdr = (str) => String(str || '').replace(/^[^A-Za-z0-9\u0600-\u06FF]+|[^A-Za-z0-9\u0600-\u06FF]+$/g, '');
+                const findSpan = (re, minXr = 0, maxXr = 1) => hSpans.find(s => {
+                    const xr = s.xCenter / Math.max(W, 1);
+                    return xr >= minXr && xr <= maxXr && re.test(normHdr(s.str));
+                });
+                const qSpan = findSpan(/^(?:quant[a-z]{0,4}|qty|qnty|الكمية)$/i, 0.40, 0.72);
+                const uPriceSpan = findSpan(/^(?:unit\s*pric[a-z\-]?|pric[a-z\-]?|u\.?price)$/i, 0.48, 0.78);
+                const uUnitSpan = uPriceSpan ? hSpans.find(s => /^unit$/i.test(normHdr(s.str)) && s.xCenter < uPriceSpan.xCenter && (uPriceSpan.xCenter - s.xCenter) <= W * 0.08) : null;
+                const d1Span = findSpan(/^disc/i, 0.50, 0.80);
+                const tSpan = [...hSpans].reverse().find(s => (s.xCenter / Math.max(W, 1)) >= 0.78 && /total|pric/i.test(normHdr(s.str)));
+                const expSpan = findSpan(/^(?:exp|exppate|expdate|expiry|date|dat)$/i, 0.14, 0.28);
+                const descSpan = findSpan(/^(?:description|deszmption|descmption|item)$/i, 0.21, 0.36);
+                if (qSpan && uPriceSpan && tSpan) {
+                    const unitXrVal = (uUnitSpan ? ((uUnitSpan.xCenter + uPriceSpan.xCenter) / 2) : uPriceSpan.xCenter) / Math.max(W, 1);
+                    let qtyXrVal = qSpan.xCenter / Math.max(W, 1);
+                    // إذا تمدد مربع عنوان Quantity نحو Unit Price بسبب خط فاصل -> اعتمد مركزه الحقيقي يسار Unit Price
+                    if (qtyXrVal > unitXrVal - 0.035) qtyXrVal = Math.max(0.47, unitXrVal - 0.055);
+                    // لا نتجاوز 0.222 أبداً حتى لا يُقتطع أول حرف من أسماء الأدوية القصيرة (مثل PROF أو NO URIC أو AVALON)
+                    const rawDescStart = expSpan ? ((expSpan.xEnd / Math.max(W, 1)) + 0.004)
+                        : (descSpan ? ((descSpan.x / Math.max(W, 1)) - 0.025) : 0.22);
+                    const descStart = Math.max(0.218, Math.min(0.225, rawDescStart));
+                    dynCols = {
+                        qtyXr: qtyXrVal,
+                        unitXr: unitXrVal,
+                        disc1Xr: d1Span ? (d1Span.xCenter / Math.max(W, 1)) : null,
+                        totXr: tSpan.xCenter / Math.max(W, 1),
+                        descStartXr: descStart
+                    };
+                }
+            }
+
+            // دالة قراءة أرقام أي صف علوي باستخدام الأعمدة الديناميكية + دمج القراءة الرقمية عالية الدقة (Whitelisted Numeric Pass)!
+            const extractDynamicRowNums = (spans, cy = 0) => {
+                if (!dynCols) return null;
+                const parseSpanList = (spList) => {
+                    const out = [];
+                    for (const sp of (spList || [])) {
+                        const raw = String(sp.str || '').replace(/[|¦\[\]{}()~°©®“”"'`]/g, '').replace(/,/g, '').trim();
+                        if (!raw || !/\d/.test(raw)) continue;
+                        const m = raw.match(/\d+(?:\.\d{1,3})?/);
+                        if (!m) continue;
+                        const val = parseFloat(m[0]);
+                        if (isNaN(val) || val >= 1000000) continue;
+                        out.push({ raw: m[0], val, hasDec: m[0].includes('.'), xr: sp.xCenter / Math.max(W, 1) });
+                    }
+                    return out;
+                };
+                const nums = parseSpanList(spans);
+                // دمج أرقام القراءة عالية الدقة (Whitelisted Numeric Pass) لنفس ارتفاع الصف Y بدقة ±0.011H — لها الأولوية لأنها مخصصة للأرقام فقط!
+                if (cy > 0 && meta.numRows && meta.numRows.length) {
+                    const nearNR = meta.numRows.find(nr => Math.abs(nr.cy - cy) <= H * 0.011);
+                    if (nearNR) {
+                        for (const en of parseSpanList(nearNR.spans)) {
+                            const dup = nums.find(mn => Math.abs(mn.xr - en.xr) <= 0.028);
+                            if (!dup) nums.push(en);
+                            else if (!dup.hasDec && (en.hasDec || en.raw.length > dup.raw.length)) Object.assign(dup, en);
+                        }
+                    }
+                }
+                const near = (targetXr, tol = 0.036, filterFn = null) => {
+                    const cands = nums.filter(n => Math.abs(n.xr - targetXr) <= tol && (!filterFn || filterFn(n)));
+                    cands.sort((a, b) => Math.abs(a.xr - targetXr) - Math.abs(b.xr - targetXr));
+                    return cands[0] || null;
+                };
+                const toMoney = (tok) => tok ? (tok.hasDec ? tok.val : (tok.val >= 100 ? Number((tok.val / 100).toFixed(2)) : tok.val)) : 0;
+                const qTok = near(dynCols.qtyXr, 0.034, n => !n.hasDec && n.val >= 1 && n.val <= 5000);
+                const uTok = near(dynCols.unitXr, 0.034, n => n.val > 0 && n !== qTok && (!dynCols.disc1Xr || Math.abs(n.xr - dynCols.unitXr) < Math.abs(n.xr - dynCols.disc1Xr)));
+                const d1Tok = dynCols.disc1Xr ? near(dynCols.disc1Xr, 0.034, n => n.val >= 0 && n.val <= 10000 && n !== uTok) : null;
+                const tTok = near(dynCols.totXr, 0.065, n => n.val > 0 && n !== uTok && n !== d1Tok)
+                    || near(0.705, 0.050, n => n.val > 0 && n !== uTok && n !== d1Tok)
+                    || [...nums].reverse().find(n => n.xr >= 0.68 && n.val > 0 && n !== uTok && n !== d1Tok);
+                const qty = qTok ? Math.round(qTok.val) : 0;
+                const unitPrice = toMoney(uTok);
+                let disc1 = d1Tok ? (d1Tok.hasDec ? d1Tok.val : (d1Tok.val >= 100 ? Number((d1Tok.val / 100).toFixed(2)) : d1Tok.val)) : 0;
+                if (disc1 > 100) disc1 = Number((disc1 / 100).toFixed(2));
+                const total = toMoney(tTok);
+                return { qty, unitPrice, disc1, total, hasAny: Boolean(unitPrice > 0 || total > 0 || qty > 0) };
+            };
+
+            // كشف بنيوي عالمي: هل هذه الصفحة بنظام "الأرقام في الصف العلوي والاسم الإنجليزي في الصف السفلي" (مثل ميادين) أم "الاسم والأرقام في نفس الصف" (مثل القواسم)؟
+            let isInvertedLayout = false;
+            if (dynCols) {
+                let seenNumericTopBeforeProd = false;
+                let prodRowHasEmptyRight = false;
+                for (let k = startIdx; k < Math.min(vRows.length, startIdx + 12); k++) {
+                    const kr = vRows[k];
+                    const kcy = -kr.y;
+                    if (kcy < minBodyY) continue;
+                    if (isFooterRow(kr.text, kcy, H)) break;
+                    const kLeft = kr.spans.filter(s => s.xCenter >= W * dynCols.descStartXr && s.xCenter < W * Math.max(0.42, dynCols.qtyXr - 0.05)).map(s => s.str).join(' ');
+                    const kClean = cleanLeftName(kLeft);
+                    const kDyn = extractDynamicRowNums(kr.spans, 0);
+                    if (isValidScannedItemName(kClean)) {
+                        prodRowHasEmptyRight = !(kDyn && kDyn.total > 0);
+                        break;
+                    }
+                    if (kDyn && (kDyn.total > 0 || (kDyn.unitPrice > 0 && kDyn.qty > 0))) {
+                        seenNumericTopBeforeProd = true;
+                    }
+                }
+                isInvertedLayout = seenNumericTopBeforeProd && prodRowHasEmptyRight;
+            }
+
             let lastItem = null;
+            let pendingTopRow = null; // يخزن الصف العلوي (كود + صلاحية + كمية + سعر + خصم + إجمالي) عندما يضع المورد الاسم الإنجليزي في الصف السفلي!
+            const finalizePendingTopRow = (pt, rawNameVal, batchVal, extraRowText = '') => {
+                let qty = pt.qty || pt.subQty || 1;
+                let unitPrice = pt.unitPrice || 0;
+                let disc1 = pt.disc1 || 0;
+                const lineTotal = pt.total || 0;
+                if (pt.subQty > 0 && qty <= 1 && pt.subQty > 1) qty = pt.subQty;
+
+                // إذا أخطأ OCR في خصم % (مثل 4.7 بدل 47.0 أو 0 بدل 47) بينما الكمية وسعر الوحدة والإجمالي يحققون نسبة خصم دقيقة -> أصلح نسبة الخصم!
+                if (lineTotal > 0 && unitPrice > 0 && qty > 0 && qty * unitPrice > lineTotal * 1.03) {
+                    const curCheck = Math.abs(qty * unitPrice * Math.max(0.05, 1 - disc1 / 100) - lineTotal) / lineTotal;
+                    if (curCheck > 0.03) {
+                        const impD = Number(((1 - lineTotal / (qty * unitPrice)) * 100).toFixed(2));
+                        if (impD >= 2 && impD <= 88 && (disc1 <= 0 || Math.abs(impD - disc1 * 10) <= 1.5 || (pt.subDiscAmt <= 0 && Math.abs(impD - Math.round(impD)) <= 0.15))) {
+                            disc1 = impD;
+                        }
+                    }
+                }
+
+                // إذا أخطأ OCR في خصم % أو السعر لكن قيمة الخصم للوحدة موجودة في الصف الوسطي (مثل subDiscAmt = 4.59 أو 1.60) -> تحقق من المعادلة:
+                // grossUnit = lineTotal / qty + subDiscAmt  و  disc1% = subDiscAmt / grossUnit * 100!
+                const curErr = (lineTotal > 0 && unitPrice > 0 && qty > 0)
+                    ? Math.abs(qty * unitPrice * Math.max(0.05, 1 - disc1 / 100) - lineTotal) / lineTotal
+                    : 1;
+                if (curErr > 0.02 && lineTotal > 0 && pt.subDiscAmt > 0) {
+                    const qUse = pt.subQty > 0 ? pt.subQty : qty;
+                    if (qUse > 0) {
+                        const netUnit = lineTotal / qUse;
+                        const impGross = Number((netUnit + pt.subDiscAmt).toFixed(2));
+                        const impDisc = impGross > 0 ? Number(((pt.subDiscAmt / impGross) * 100).toFixed(2)) : 0;
+                        if (impGross > 0.5 && impGross < 5000 && impDisc > 0 && impDisc < 95) {
+                            qty = qUse;
+                            unitPrice = impGross;
+                            disc1 = impDisc;
+                        }
+                    }
+                }
+
+                if ((disc1 <= 0 || disc1 > 95) && pt.subDiscAmt > 0 && unitPrice > pt.subDiscAmt) {
+                    disc1 = Number(((pt.subDiscAmt / unitPrice) * 100).toFixed(2));
+                }
+                const df = Math.max(0.05, 1 - disc1 / 100);
+
+                // التحقق المحاسبي الدقيق وإصلاح أي رقم مشوّش بالقلم عبر المعادلة: Qty × UnitPrice × (1 - Disc1%) = Total!
+                if (lineTotal > 0 && unitPrice > 0) {
+                    const expectedTot = qty * unitPrice * df;
+                    if (Math.abs(expectedTot - lineTotal) / lineTotal > 0.015) {
+                        if (pt.subQty > 0 && Math.abs(pt.subQty * unitPrice * df - lineTotal) / lineTotal <= 0.015) {
+                            qty = pt.subQty;
+                        } else {
+                            const qTrust = pt.subQty > 0 ? pt.subQty : qty;
+                            const impliedPrice = qTrust > 0 ? Number((lineTotal / (qTrust * df)).toFixed(2)) : 0;
+                            const rQ = lineTotal / (unitPrice * df);
+                            if (pt.subQty > 0 && impliedPrice > 0.5 && impliedPrice < 5000) {
+                                qty = pt.subQty;
+                                unitPrice = impliedPrice;
+                            } else if (rQ >= 1 && rQ <= 5000 && Math.abs(rQ - Math.round(rQ)) <= 0.025) {
+                                qty = Math.round(rQ);
+                            } else if (impliedPrice > 0.5 && impliedPrice < 5000) {
+                                unitPrice = impliedPrice;
+                            }
+                        }
+                    }
+                } else if (unitPrice <= 0 && lineTotal > 0 && qty > 0) {
+                    unitPrice = Number((lineTotal / (qty * df)).toFixed(2));
+                } else if (unitPrice <= 0 && pt.subDiscAmt > 0 && disc1 > 0 && disc1 < 95) {
+                    unitPrice = Number((pt.subDiscAmt / (disc1 / 100)).toFixed(2));
+                }
+
+                // إذا لم يحتوِ الاسم الإنجليزي على تركيز/حجم بينما السطر العربي العلوي يحتوي حجماً واضحاً (مثل 100 في أفالون 100جم) -> ألحقه للتمييز الصحيح عن 50جم!
+                let nameFinal = rawNameVal;
+                if (pt.topDoseHint && !/\b\d+\b/.test(nameFinal)) {
+                    nameFinal = `${nameFinal} ${pt.topDoseHint}`;
+                }
+
+                const itemObj = {
+                    raw_name: nameFinal,
+                    item_code: pt.item_code || '',
+                    barcode: '',
+                    gtin: '',
+                    candidate_barcodes: [],
+                    quantity: qty,
+                    bonus: 0,
+                    invoice_price: unitPrice,
+                    cost_price: unitPrice,
+                    selling_price: 0,
+                    discount_1: disc1,
+                    discount_2: 0,
+                    batch_number: batchVal || '',
+                    expiry_date: pt.expiry_date || parseUniversalExpiryDate(extraRowText, true),
+                    _isScanned: true,
+                    _verifiedAccounting: Boolean(lineTotal > 0 && qty > 0 && unitPrice > 0),
+                    _subDiscAmt: pt.subDiscAmt || 0,
+                    _fromExplicitBatchCol: Boolean(batchVal),
+                    _pageIndex: pIdx,
+                    _y: pt.y
+                };
+                if (pt._needsRescue && dynCols) {
+                    itemObj._rescueBox = {
+                        pIdx,
+                        x0: Math.round(W * dynCols.descStartXr),
+                        x1: Math.round(W * Math.max(0.43, dynCols.qtyXr - 0.04)),
+                        y0: Math.max(0, Math.round((pt.fallbackCy || (pt.cy + H * 0.022)) - H * 0.010)),
+                        y1: Math.min(H, Math.round((pt.fallbackCy || (pt.cy + H * 0.022)) + H * 0.010))
+                    };
+                }
+                allItems.push(itemObj);
+                lastItem = itemObj;
+            };
+
             for (let r = startIdx; r < vRows.length; r++) {
                 const vRow = vRows[r];
                 const cy = -vRow.y;
@@ -2921,36 +3295,129 @@
 
                 // إيقاف صارم عند تذييل الفاتورة / الإجماليات / CamScanner
                 if (isFooterRow(vRow.text, cy, H)) {
+                    if (isInvertedLayout && pendingTopRow && pendingTopRow.fallbackName) {
+                        finalizePendingTopRow(pendingTopRow, pendingTopRow.fallbackName, pendingTopRow.fallbackBatch || '', '');
+                    }
                     lastItem = null;
+                    pendingTopRow = null;
                     break;
                 }
 
                 // تقسيم ذكي للسطر إلى عمود الاسم (اليسار) وأعمدة الأرقام (اليمين) ديناميكياً حسب نهاية اسم الصنف!
+                const nameLimitXr = (isInvertedLayout && dynCols) ? Math.max(0.42, dynCols.qtyXr - 0.05) : 0.54;
+                const nameStartXr = (isInvertedLayout && dynCols) ? dynCols.descStartXr : 0;
                 const nameSpans = [];
+                const batchLeftSpans = [];
                 const rightSpans = [];
                 let enteredRightCols = false;
                 for (const sp of vRow.spans) {
                     const st = String(sp.str || '').trim();
-                    if (!enteredRightCols && sp.xCenter >= W * 0.44) {
-                        const isPureNumOrNoise = /^[^A-Za-z]*$/.test(st) || (sp.xCenter >= W * 0.49 && !/[A-Z]{3,}/.test(st));
+                    if (isInvertedLayout && sp.xCenter < W * nameStartXr) {
+                        batchLeftSpans.push(sp);
+                        continue;
+                    }
+                    if (!enteredRightCols && sp.xCenter >= W * Math.min(0.44, nameLimitXr - 0.04)) {
+                        const isPureNumOrNoise = /^[^A-Za-z]*$/.test(st) || (sp.xCenter >= W * nameLimitXr && !/[A-Z]{3,}/.test(st));
                         if (isPureNumOrNoise && nameSpans.length >= 1) {
                             enteredRightCols = true;
                         }
                     }
-                    if (!enteredRightCols && sp.xCenter >= W * 0.54) {
+                    if (!enteredRightCols && sp.xCenter >= W * nameLimitXr) {
                         enteredRightCols = true;
                     }
                     if (enteredRightCols) rightSpans.push(sp);
                     else nameSpans.push(sp);
                 }
                 const leftRaw = nameSpans.map(s => s.str).join(' ');
+                const fullLeftRaw = [...batchLeftSpans, ...nameSpans].map(s => s.str).join(' ');
+                const prefixedBatchInfo = extractPrefixedBatchAndCleanName(fullLeftRaw);
                 const candidateName = cleanLeftName(leftRaw);
 
-                // فحص إن كان هذا السطر سطر صنف جديد حقيقي أم سطر تفاصيل فرعي للصنف السابق
+                // فحص إن كان هذا السطر سطر صنف جديد حقيقي أم سطر علوي/فرعي
                 const isNewProduct = isValidScannedItemName(candidateName);
 
                 if (!isNewProduct) {
-                    // إلحاق السطر الفرعي (كود الصنف + الصلاحية + الباتش + الإجمالي النهائي) بالصنف الذي فوقه مباشرة!
+                    // 1. هل هذا سطر تكملة قصيرة لاسم الصنف السابق (مثل "100GM" تحت "AVALON AVOTRENE EMULGEL")؟
+                    if (lastItem && (cy - (-lastItem._y)) <= H * 0.06 && /^\d{1,4}\s*(?:MG|MCG|GM|G|ML|TAB|TABS|CAP|CAPS)\b/i.test(candidateName) && !(isInvertedLayout && extractDynamicRowNums(vRow.spans, cy)?.hasAny)) {
+                        const unitPart = candidateName.match(/^\d{1,4}\s*(?:MG|MCG|GM|G|ML|TAB|TABS|CAP|CAPS)/i)[0];
+                        if (!lastItem.raw_name.toUpperCase().includes(unitPart.toUpperCase())) {
+                            lastItem.raw_name = (lastItem.raw_name + ' ' + unitPart).trim();
+                        }
+                        continue;
+                    }
+
+                    // 2. نظام "الأرقام أعلى والاسم أسفل" (مثل فواتير ميادين):
+                    if (isInvertedLayout && dynCols) {
+                        const dynData = extractDynamicRowNums(vRow.spans, cy);
+                        let rowExp = parseUniversalExpiryDate(vRow.text, true);
+                        if (!rowExp && meta.dateRows && meta.dateRows.length) {
+                            const nearD = meta.dateRows.find(dr => Math.abs(dr.cy - cy) <= H * 0.015 && dr.exp);
+                            if (nearD) rowExp = nearD.exp;
+                        }
+                        const leftCodeSpan = vRow.spans.find(s => s.xCenter >= W * 0.07 && s.xCenter <= W * 0.18 && /\d{5,8}/.test(s.str));
+                        const hasTopMarkers = Boolean((dynData && (dynData.total > 0 || (dynData.unitPrice > 0 && dynData.qty > 0))) || /\bEA\b/i.test(vRow.text));
+                        if (hasTopMarkers && (!pendingTopRow || (cy - pendingTopRow.cy) > H * 0.028)) {
+                            // إذا كان هناك صف علوي سابق لم نجد له اسماً إنجليزياً واضحاً (بسبب خط قلم)، لا تُسقط الصنف!
+                            if (pendingTopRow && pendingTopRow.fallbackName) {
+                                finalizePendingTopRow(pendingTopRow, pendingTopRow.fallbackName, pendingTopRow.fallbackBatch || '', '');
+                            }
+                            // استخراج أي تلميح لتركيز/حجم من خانة الوصف العربي بالصف العلوي (مثل 100جم أو 300مل — بما فيها الملتصق بـ "جم" التي تُقرأ 2 مثل 2100)
+                            const topDescTxt = vRow.spans.filter(s => s.xCenter >= W * nameStartXr && s.xCenter < W * nameLimitXr).map(s => s.str).join(' ');
+                            const doseM = topDescTxt.match(/(?:^|\D)(50|100|150|200|250|300|400|500|600|1000)(?:\D|$)/)
+                                || topDescTxt.match(/(?:^|\D)[23](100|200|300|500)(?:\D|$)/);
+                            pendingTopRow = {
+                                cy,
+                                y: vRow.y,
+                                item_code: leftCodeSpan ? (leftCodeSpan.str.match(/\d{5,8}/) || [''])[0] : '',
+                                expiry_date: rowExp,
+                                qty: dynData ? dynData.qty : 0,
+                                unitPrice: dynData ? dynData.unitPrice : 0,
+                                disc1: dynData ? dynData.disc1 : 0,
+                                total: dynData ? dynData.total : 0,
+                                subQty: 0,
+                                subDiscAmt: 0,
+                                topDoseHint: doseM ? doseM[1] : '',
+                                fallbackName: '',
+                                fallbackBatch: ''
+                            };
+                            continue;
+                        }
+                        // سطر وسطي أو النصف الثاني من صف علوي منقسم (dy <= 0.018H) داخل نفس الخلية
+                        if (pendingTopRow && (cy - pendingTopRow.cy) <= H * 0.068) {
+                            if (rowExp && !pendingTopRow.expiry_date) pendingTopRow.expiry_date = rowExp;
+                            if (leftCodeSpan && !pendingTopRow.item_code) {
+                                pendingTopRow.item_code = (leftCodeSpan.str.match(/\d{5,8}/) || [''])[0];
+                            }
+                            const dyP = cy - pendingTopRow.cy;
+                            // دمج حقول الصف العلوي إذا انقسم سطر الأرقام أفقياً إلى سطرين متقاربين (<= 35px)
+                            if (dyP <= H * 0.017 && dynData && dynData.hasAny) {
+                                if (dynData.qty > 0 && (!pendingTopRow.qty || pendingTopRow.qty === 1)) pendingTopRow.qty = dynData.qty;
+                                if (dynData.unitPrice > 0 && !pendingTopRow.unitPrice) pendingTopRow.unitPrice = dynData.unitPrice;
+                                if (dynData.disc1 > 0 && (!pendingTopRow.disc1 || (dynData.disc1 % 1 !== 0 && pendingTopRow.disc1 % 1 === 0))) pendingTopRow.disc1 = dynData.disc1;
+                                if (dynData.total > 0 && !pendingTopRow.total) pendingTopRow.total = dynData.total;
+                            }
+                            if (dyP > H * 0.010 && dyP <= H * 0.036) {
+                                const midNums = parseScannedRightNumbers(vRow.spans.filter(s => s.xCenter >= W * 0.40), W);
+                                const midQ = midNums.find(n => Math.abs(n.xr - dynCols.qtyXr) <= 0.09 && !n.hasDec && n.val >= 1 && n.val <= 5000);
+                                if (midQ && !pendingTopRow.subQty) pendingTopRow.subQty = Math.round(midQ.val);
+                                if (dynCols.disc1Xr) {
+                                    const midDA = midNums.find(n => Math.abs(n.xr - dynCols.disc1Xr) <= 0.05 && n.hasDec && n.val > 0);
+                                    if (midDA && !pendingTopRow.subDiscAmt) pendingTopRow.subDiscAmt = midDA.val;
+                                }
+                            }
+                            if (dyP > H * 0.015 && candidateName && candidateName.length >= 4 && /[A-Z]{3,}/.test(candidateName) && !(dynData && dynData.total > 0) && !pendingTopRow.fallbackName) {
+                                pendingTopRow.fallbackName = candidateName;
+                                pendingTopRow.fallbackCy = cy;
+                                pendingTopRow._needsRescue = true;
+                                const bSp = batchLeftSpans.find(s => s.xCenter >= W * 0.14 && /^[A-Za-z0-9]{4,10}$/.test(s.str.replace(/[^A-Za-z0-9]/g, '')) && /\d/.test(s.str));
+                                pendingTopRow.fallbackBatch = prefixedBatchInfo.batch || (bSp ? bSp.str.replace(/[^A-Za-z0-9]/g, '').toUpperCase() : '');
+                            }
+                            continue;
+                        }
+                        continue;
+                    }
+
+                    // 3. إلحاق السطر الفرعي السفلي بالصنف السابق (مثل فواتير القواسم: الاسم في السطر العلوي والتفاصيل في السطر السفلي!)
                     if (lastItem) {
                         const dyFromLast = cy - (-lastItem._y);
                         if (dyFromLast > 0 && dyFromLast <= H * 0.042) {
@@ -3023,6 +3490,22 @@
                     .trim();
                 if (!finalName || finalName.length < 4) finalName = candidateName;
                 if (!finalName || finalName.length < 4) continue;
+
+                // إذا كان لدينا صف علوي معلق مباشرة فوق سطر الاسم الإنجليزي (مثل فواتير ميادين: الأرقام والصلاحية أعلى والاسم والباتش أسفل!)
+                const usePendingTop = Boolean(isInvertedLayout && pendingTopRow && (cy - pendingTopRow.cy) > 0 && (cy - pendingTopRow.cy) <= H * 0.068);
+                if (usePendingTop) {
+                    const pt = pendingTopRow;
+                    pendingTopRow = null;
+                    // استخراج الباتش من السطر السفلي (بعد Batch # أو الكود الموجود قبل الاسم الإنجليزي في العمود الأيسر)
+                    let batchVal = prefixedBatchInfo.batch || '';
+                    if (!batchVal) {
+                        const bSpan = batchLeftSpans.find(s => s.xCenter >= W * 0.14 && /^[A-Za-z0-9]{4,10}$/.test(s.str.replace(/[^A-Za-z0-9]/g, '')) && /\d/.test(s.str))
+                            || vRow.spans.find(s => s.xCenter >= W * 0.14 && s.xCenter <= W * 0.24 && /^[A-Za-z0-9]{4,10}$/.test(s.str.replace(/[^A-Za-z0-9]/g, '')) && /\d/.test(s.str));
+                        if (bSpan) batchVal = bSpan.str.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+                    }
+                    finalizePendingTopRow(pt, finalName, batchVal, vRow.text);
+                    continue;
+                }
 
                 // دمج أرقام السطر من القراءة الرئيسية + القراءة الرقمية عالية الدقة (Whitelisted Numeric Pass) لنفس ارتفاع Y!
                 const numRows = meta.numRows || [];
@@ -3130,6 +3613,55 @@
         return allItems;
     }
 
+    // إنقاذ فائق الدقة لاسم أي صنف مشوّش بالقلم أو خط الجدول: قص خلية الوصف من النسخة الرمادية النظيفة وقراءتها بوضع السطر الواحد (PSM 7)!
+    async function rescueGarbledScannedItemNames(items, pagesMeta = []) {
+        const targets = (items || []).filter(it => it._rescueBox);
+        if (!targets.length) return;
+        const Tesseract = await ensureTesseract();
+        const worker = await Tesseract.createWorker('eng');
+        try {
+            await worker.setParameters({ tessedit_pageseg_mode: '7', tessedit_char_whitelist: '' });
+            for (const it of targets) {
+                const box = it._rescueBox;
+                const meta = pagesMeta[box.pIdx];
+                if (!meta || !meta.cleanCanvas) continue;
+                const cw = Math.max(40, box.x1 - box.x0);
+                const ch = Math.max(20, box.y1 - box.y0);
+                const crop = document.createElement('canvas');
+                // تكبير ×2 مع هامش أبيض وتباين لطيف لزيادة دقة قراءة الخطوط الدقيقة في PSM 7 دون تلاصق الحروف
+                const pad = 20;
+                const sc = 2.0;
+                crop.width = Math.round(cw * sc) + pad * 2;
+                crop.height = Math.round(ch * sc) + pad * 2;
+                const cctx = crop.getContext('2d', { willReadFrequently: true });
+                cctx.fillStyle = '#ffffff';
+                cctx.fillRect(0, 0, crop.width, crop.height);
+                cctx.drawImage(meta.cleanCanvas, box.x0, box.y0, cw, ch, pad, pad, Math.round(cw * sc), Math.round(ch * sc));
+                const cImg = cctx.getImageData(0, 0, crop.width, crop.height);
+                const cd = cImg.data;
+                for (let i = 0; i < cd.length; i += 4) {
+                    const v = cd[i];
+                    const nv = v >= 225 ? 255 : (v <= 80 ? 0 : Math.round((v - 80) * 255 / 145));
+                    cd[i] = cd[i + 1] = cd[i + 2] = nv;
+                }
+                cctx.putImageData(cImg, 0, 0);
+                const { data } = await worker.recognize(crop);
+                let txt = String((data && data.text) || '').replace(/[\r\n]+/g, ' ').replace(/[|¦\[\]{}«»“”"'`~_=\\]/g, ' ').replace(/\s+/g, ' ').trim();
+                txt = txt
+                    .replace(/([A-Z]{4,})(\d+(?:\.\d+)?(?:MG|MCG))/g, '$1 $2')
+                    .replace(/\bTENORYL10\b/g, 'TENORYL 10')
+                    .replace(/\bTENORVL/g, 'TENORYL')
+                    .replace(/\s+/g, ' ').trim();
+                if (txt.length >= 5 && /[A-Z]{4,}/.test(txt)) {
+                    it.raw_name = txt;
+                }
+                delete it._rescueBox;
+            }
+        } finally {
+            try { await worker.terminate(); } catch (_) {}
+        }
+    }
+
     async function runBrowserOcrOnPdf(pdf) {
         const Tesseract = await ensureTesseract();
         const OCR_SCALE = 2.6;
@@ -3144,7 +3676,7 @@
             const W = origCanvas.width;
             const H = origCanvas.height;
             const y0 = Math.round(H * 0.18);
-            const y1 = Math.round(H * 0.88);
+            const y1 = Math.round(H * 0.92);
             const cropH = Math.max(50, y1 - y0);
 
             const makeCrop = (x0, cw) => {

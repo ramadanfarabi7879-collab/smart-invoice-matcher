@@ -285,7 +285,7 @@ class SmartMatcher:
                 candidate_barcodes.append((emb, "barcode"))
 
         def _code_matches_name(prod, code_str):
-            if not prod or not raw_name or len(str(code_str or "")) >= 7:
+            if not prod or not raw_name or len(str(code_str or "")) >= 8:
                 return True
             in_words = [
                 w for w in (normalize_english(raw_name) + " " + normalize_arabic(raw_name)).split()
@@ -353,7 +353,8 @@ class SmartMatcher:
 
         def _norm_en_strict(s):
             s = normalize_english(s or "")
-            s = re.sub(r'(\d)(mg|mcg|gm|g|ml|l|iu|fctabs?|tabs?|tablets?|caps?|capsules?|pcs|sachets?|sach|drps?|drops|spr|spy|spray|s)\b', r'\1 \2', s)
+            s = re.sub(r'([a-z]{3,})(\d)', r'\1 \2', s)
+            s = re.sub(r'(\d)(mg|mcg|gm|g|ml|l|iu|fctabs?|tabs?|tablets?|caps?|capsules?|pcs|sachets?|sach|drps?|drops|spr|spy|spray|ovls?|ovules?|s)\b', r'\1 \2', s)
             s = re.sub(r'\b1000\s*mg\b', '1 gm', s)
             s = re.sub(r'\b1\s*g\b', '1 gm', s)
             s = re.sub(r'\b(?:fctabs?|tabs?|tablets?)\b', 'tablet', s)
@@ -362,6 +363,8 @@ class SmartMatcher:
             s = re.sub(r'\bsusp\b', 'suspension', s)
             s = re.sub(r'\b(?:eff|effervescent)\b', 'soluble', s)
             s = re.sub(r'\b(?:nub|neb)\b', 'neb', s)
+            s = re.sub(r'\b(?:supp|ovls?|ovules?)\b', 'suppository', s)
+            s = re.sub(r'\bemulgel\b', 'gel', s)
             return re.sub(r'\s+', ' ', s).strip()
 
         norm_en_s = _norm_en_strict(raw_name)
