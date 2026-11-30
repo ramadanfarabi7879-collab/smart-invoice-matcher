@@ -354,6 +354,8 @@ class SmartMatcher:
         def _norm_en_strict(s):
             s = normalize_english(s or "")
             s = re.sub(r'(\d)(mg|mcg|gm|g|ml|l|iu|fctabs?|tabs?|tablets?|caps?|capsules?|pcs|sachets?|sach|drps?|drops|spr|spy|spray|s)\b', r'\1 \2', s)
+            s = re.sub(r'\b1000\s*mg\b', '1 gm', s)
+            s = re.sub(r'\b1\s*g\b', '1 gm', s)
             s = re.sub(r'\b(?:fctabs?|tabs?|tablets?)\b', 'tablet', s)
             s = re.sub(r'\b(?:caps?|capsules?)\b', 'capsule', s)
             s = re.sub(r'\b(?:syrps?|syr|syp|syrups?)\b', 'syrup', s)
@@ -421,7 +423,7 @@ class SmartMatcher:
 
         candidates = [self.catalog_names[i] for i in candidate_indices]
         inv_price = float(item.get("invoice_price") or 0.0)
-        input_nums = set(re.findall(r'\b\d+\b', norm_en_s))
+        input_nums = {n for n in re.findall(r'\b\d+\b', norm_en_s + " " + norm_ar) if len(n) <= 4 and 1 <= int(n) <= 5000}
         input_forms = _detect_forms(norm_en_s)
 
         RELEASE_MODIFIERS_EN = {'xr', 'sr', 'mr', 'er', 'cr', 'retard', 'la', 'xl', 'plus', 'forte', 'extra', 'max', 'hct', 'comp', 'duo', 'advance'}
@@ -495,7 +497,7 @@ class SmartMatcher:
             elif input_mods:
                 sc += 15
 
-            cat_nums = set(re.findall(r'\b\d+\b', cat_en_s))
+            cat_nums = {n for n in re.findall(r'\b\d+\b', cat_en_s + " " + cat_ar) if len(n) <= 4 and 1 <= int(n) <= 5000}
             num_conflict = False
             if input_nums and cat_nums:
                 common_nums = input_nums & cat_nums

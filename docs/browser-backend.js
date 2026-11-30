@@ -47,6 +47,8 @@
         s = s.replace(/[^a-z0-9\s]/g, ' ');
         // فصل الأرقام الملتصقة بالوحدات (مثل 5mg -> 5 mg، 100ml -> 100 ml، 30cap -> 30 cap، 10s -> 10 s)
         s = s.replace(/(\d)(mg|mcg|gm|g|ml|l|iu|fctabs?|tabs?|tablets?|caps?|capsules?|pcs|sachets?|sach|drps?|drops|spr|spy|spray|s)\b/g, '$1 $2');
+        // توحيد 1000 mg <-> 1 gm و 500 mg وغيرها
+        s = s.replace(/\b1000\s*mg\b/g, '1 gm').replace(/\b1\s*g\b/g, '1 gm');
         // توحيد اختصارات الأدوية والمستحضرات الشائعة لدى مختلف الموردين لمطابقة مستقلة عن الترتيب
         s = s
             .replace(/\b(?:fctabs?|tabs?|tablets?)\b/g, 'tablet')
@@ -694,8 +696,14 @@
             }
         }
 
-        // Priority 2: Saved Aliases
-        const normAr = normalizeArabic(rawName);
+        // Priority 2: Saved Aliases (مع دعم العربي المعكوس أو المتباعد المستخرج من ملفات PDF)
+        let normAr = normalizeArabic(rawName);
+        if (/[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]/.test(rawName)) {
+            const { normAr: variantsAr } = buildSearchableVariants(rawName);
+            if (variantsAr && variantsAr.length > normAr.length) {
+                normAr = variantsAr;
+            }
+        }
         const normEn = normalizeEnglish(rawName);
         const aliasCode = state.aliases[rawName] || state.aliases[normAr] || state.aliases[normEn];
         if (aliasCode && state.byCode.has(aliasCode)) {
@@ -750,7 +758,9 @@
 
         const candList = Array.from(candidateIndices).map(i => state.searchEntries[i]);
         const invPrice = parseFloatSafe(item.invoice_price);
-        const inputNums = new Set(normEn.match(/\b\d+\b/g) || []);
+        // استخراج أرقام التركيز وحجم العبوة فقط (1..5000) وتجاهل أكواد الباركود الطويلة (>= 5 أرقام مثل 108613 أو 0000094161 داخل أسماء الكتالوج!)
+        const extractDoseNums = (ns) => new Set((String(ns || '').match(/\b\d+\b/g) || []).filter(n => n.length <= 4 && Number(n) >= 1 && Number(n) <= 5000));
+        const inputNums = extractDoseNums(normEn + ' ' + normAr);
         const inputForms = detectFormFamilies(normEn);
 
         const inputMods = new Set();
@@ -817,8 +827,8 @@
             if (!sameMods) sc -= 30;
             else if (inputMods.size > 0) sc += 15;
 
-            // فحص تطابق التركيز وحجم العبوة (الأرقام مثل 500mg و 30tab مقابل 60tab)
-            const catNums = new Set(e.norm_en.match(/\b\d+\b/g) || []);
+            // فحص تطابق التركيز وحجم العبوة (الأرقام 1..5000 فقط — بدون أكواد 5+ أرقام مثل 108613 الموجودة في أسماء الكتالوج!)
+            const catNums = extractDoseNums(e.norm_en + ' ' + e.norm_ar);
             let numConflict = false;
             if (inputNums.size > 0 && catNums.size > 0) {
                 let commonNums = 0;
@@ -3186,7 +3196,7 @@
         const worker = await Tesseract.createWorker('eng');
         try {
             await worker.setParameters({ tessedit_pageseg_mode: '6', tessedit_char_whitelist: '' });
-            let totalAlphaNum = 0;
+            let totalEnLetters = 0;
             for (let p = 1; p <= maxPages; p++) {
                 const page = await pdf.getPage(p);
                 const vp = page.getViewport({ scale: OCR_SCALE });
@@ -3197,7 +3207,8 @@
                 const meta = preprocessCanvasForOcr(canvas);
                 const { data } = await worker.recognize(canvas);
                 const parsed = tesseractDataToVisualRows(data);
-                totalAlphaNum += parsed.lines.join('').replace(/[^A-Za-z0-9]/g, '').length;
+                // عدّ الحروف الإنجليزية الحقيقية فقط (كلمات >= 4 حروف) دون الأرقام حتى تكتشف الفواتير العربية 100% بدقة!
+                totalEnLetters += (parsed.lines.join(' ').match(/\b[A-Za-z]{4,}\b/g) || []).length;
                 // تشغيل القراءة الدقيقة للأرقام والتواريخ على جسم الجدول (لكل الفواتير المصوّرة حتى 6 صفحات)
                 if (maxPages <= 6) {
                     await runWhitelistedTableZones(worker, canvas, meta);
@@ -3207,8 +3218,8 @@
                 pagesMeta.push(meta);
                 if (maxPages <= 4) renderedCanvases.push(canvas);
             }
-            // فقط إذا كانت الفاتورة عربية 100% بلا أي أحرف إنجليزية (< 25 حرفاً) ننتقل تلقائياً لـ ara+eng
-            if (totalAlphaNum < 25 && renderedCanvases.length > 0) {
+            // إذا كانت الفاتورة عربية فقط (عدد الكلمات الإنجليزية الطويلة قليل جداً) -> أعد القراءة تلقائياً بمحرك ara+eng!
+            if (totalEnLetters < 12 && renderedCanvases.length > 0) {
                 await worker.terminate();
                 const arWorker = await Tesseract.createWorker('ara+eng');
                 try {
